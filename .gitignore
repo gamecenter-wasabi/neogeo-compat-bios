@@ -1,0 +1,15 @@
+# 組み立てた BIOS（build.sh・build_cd.sh の出力先）
+out/
+*.bin
+*.sym
+# パソコンごとの設定（書き方は tools/local_settings.py）
+tools/local_settings.json
+# Python のキャッシュ
+__pycache__/
+*.sp1
+*.sm1
+*.lo
+*.sfix
+# 自分で用意するゲームなど
+*.chd
+*.zip
