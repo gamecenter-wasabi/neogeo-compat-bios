@@ -82,6 +82,7 @@ reset:
     move.b #0,0x3a0001    /* 影を消す */
     move.b #0,0x3a000d    /* バックアップRAMを普段は書き込み禁止にする */
     move.b #0,0x3a000f    /* 色テーブルのバンク0を選ぶ */
+    move.b #0,0x380021  /* 1 番のスロットのカートリッジを選ぶ */
     move.b #0,0x380065  /* コイン投入口1を有効にする */
     move.b #0,0x380067  /* コイン投入口2を有効にする */
     move.w #0x4000,LSPCMODE
@@ -177,6 +178,13 @@ sys_return:
     clr.b 0x10fdc2
 return_go:
     move.b #0,WD
+    bsr.w wait_vblank
+    bsr.w palette_clear     /* 前の場面の色・文字・スプライトを消してから渡す（本物も、ゲームから戻るたびに消している） */
+    bsr.w fix_clear
+    bsr.w sprites_clear
+    bsr.w wait_vblank       /* 消すのに約半フレームかかる。フレームの途中で渡すと、b2b が準備の途中で割り込みを受けて止まる */
+    clr.l 0x10fdb6          /* 4 人分の状態を「プレイしていない」に戻す。デモの中でプレイ中にするゲーム（zedblade）は、
+                               残っているとスタートを受け付けない */
     move.b #2,STATE
     move.b #2,REQ
     tst.b V_CREDIT
@@ -199,6 +207,21 @@ enter_user:
     move.b REQ,%d0
     lea 0x10f300,%a5
     jmp 0x122
+/* ゲームへ戻す前に呼ばれる。次の垂直帰線（1フレームの区切り）まで待つ。D0〜A6は変えない。
+   待つ間だけBIOSの例外ベクターを使い、$10FD80のビット7を0にして、割り込みの中からゲームの処理を呼ばないようにする。
+   終わったら、割り込みを止め、ゲームの例外ベクターに戻す。$10FD80のビット7は0のままなので、呼んだ側が必要な値を入れる。 */
+wait_vblank:
+    move.w #0x2700,%sr
+    move.b #0,0x3a0003
+    bclr #7,0x10fd80
+    move.b #1,0x10fe8c      /* bios_irq1が、垂直帰線の処理の最後に0へ戻す */
+    move.w #7,IRQACK
+    move.w #0x2000,%sr
+1:  tst.b 0x10fe8c
+    bne.s 1b
+    move.w #0x2700,%sr
+    move.b #0,0x3a0013
+    rts
 /* ゲームの処理を呼ぶ直前に呼ばれる。D0〜D7を0にする。下位8ビットだけに値を入れて16ビットで使うゲームがあるため。 */
 clear_data_regs:
     moveq #0,%d0
@@ -646,61 +669,7 @@ calendar:
     move.l #0x26010104,0x10fdd2
     clr.l 0x10fdd6
     rts
-/* 起動時に呼ばれる。選ばれている色テーブル（$400000から8192バイト）を0にする。D0・A0を壊す。 */
-palette_clear:
-    lea 0x400000,%a0
-    move.w #2047,%d0
-1:  clr.l (%a0)+
-    dbra %d0,1b
-    move.b #0,WD
-    rts
-/* 起動時とゲームから呼ばれる。文字面の中央を空け、端をふさぐなど公開仕様の初期状態にする。 */
-fix_clear:
-    /* 公開資料のFIX_CLEARに従い、中央を空白にして両端をふさぐ。
-       次の垂直帰線までに準備を終える必要があるゲーム（b2bなど）があるので、1語18サイクルで書く。 */
-    movem.l %d0-%d1/%a0,-(%sp)
-    move.b #0,WD
-    lea VDATA,%a0
-    move.w #1,VSTEP
-    move.w #0x7000,VADDR
-    moveq #0x20,%d1
-    moveq #31,%d0
-1:  move.w %d1,(%a0)
-    dbra %d0,1b
-    move.w #0xff,%d1
-    move.w #1215,%d0
-2:  move.w %d1,(%a0)
-    dbra %d0,2b
-    moveq #0x20,%d1
-    moveq #31,%d0
-3:  move.w %d1,(%a0)
-    dbra %d0,3b
-    movem.l (%sp)+,%d0-%d1/%a0
-    rts
-/* 起動時とゲームから呼ばれる。スプライト1～380の属性を初期化する。絵柄のデータには触らない。 */
-sprites_clear:
-    /* 公開仕様のLSP_1st。スプライト1～380の配置・表示の初期値を書き、絵柄は変更しない。 */
-    movem.l %d0-%d1/%a0,-(%sp)
-    move.b #0,WD
-    lea VDATA,%a0
-    move.w #1,VSTEP
-    move.w #0x8001,VADDR
-    move.w #0x0fff,%d1      /* 縮小率：等倍 */
-    move.w #379,%d0
-1:  move.w %d1,(%a0)
-    dbra %d0,1b
-    move.w #0x8201,VADDR
-    moveq #0,%d1            /* 縦の位置と高さ：0は非表示 */
-    move.w #379,%d0
-2:  move.w %d1,(%a0)
-    dbra %d0,2b
-    move.w #0x8401,VADDR
-    move.w #0xbe00,%d1      /* 横の位置：画面の外 */
-    move.w #379,%d0
-3:  move.w %d1,(%a0)
-    dbra %d0,3b
-    movem.l (%sp)+,%d0-%d1/%a0
-    rts
+    .include "clear.s"
     /* 73と41を使った独自の繰り返し式で256個の値を作る。純正データは使わない。 */
     .org 0x4200,0xff
     .set i,0

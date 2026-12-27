@@ -30,6 +30,17 @@
     .equ DRV_OUT,0xff0163
     .equ DRV_CTL,0xff0165
     .equ VEC_RAM,0xff016d           /* 0＝例外ベクターは BIOS の物、0 以外＝RAM（ゲーム）の物 */
+    .equ VEC_TO_BIOS,0x3a0003       /* 書くと、例外ベクターが BIOS の物になる */
+    .equ VEC_TO_GAME,0x3a0013       /* 書くと、例外ベクターが RAM（ゲーム）の物になる */
+    /* 例外ベクターの切り替え。エミュレーターによって見る番地が違う（NeoCD は $3A0003・$3A0013 だけ）ので、いつも両方へ書く。 */
+    .macro VEC_BIOS
+      move.b #0,VEC_RAM
+      move.b #0,VEC_TO_BIOS
+    .endm
+    .macro VEC_GAME
+      move.b #0xff,VEC_RAM
+      move.b #0,VEC_TO_GAME
+    .endm
     .equ A_ENABLE,0xff016f          /* 1＝BIOS が転送している間 */
     .equ CD_IRQ,0xff0181            /* 0＝CD の割り込みを止める */
     .equ Z80_RUN,0xff0183           /* 0＝Z80 と音源をリセット */
@@ -126,6 +137,13 @@
     .equ CFAT2,CARD+0x580           /* その控え */
     /* 区画は 64 バイト。番地は CARD＋番号×128。0〜12 番は上の管理用の場所 */
     /* ゲームがカードの処理に渡す変数（公開資料の名前：BIOS_CARD_…） */
+    .equ C_BYTES,8192               /* バックアップ RAM の大きさ。1 区画 64 バイト × 128 */
+    .equ C_LAST,127                 /* 最後の区画の番号（一覧の件数−1 と同じ） */
+    .equ C_FIRST,13                 /* 0〜12 番は管理用 */
+    .equ C_FATS,128
+    .equ C_KIND,5                   /* 見出しに書く種類・番地の範囲の上位・版の値 */
+    .equ C_RANGE,0x40
+    .equ C_VER,2
     .equ C_CMD,0x10fdc4
     .equ C_ANS,0x10fdc6
     .equ C_PTR,0x10fdc8
@@ -217,7 +235,7 @@ reset_quick:                        /* 案内の画面から起動し直す時�
 1:  move.w #0x2700,%sr
     movea.l #STACK,%sp
     move.b #0,WD
-    move.b #0,VEC_RAM
+    VEC_BIOS
     move.b #0,CD_IRQ
     move.w #0,IRQ_EN
     move.b #0,VIDEO_ON
@@ -281,7 +299,7 @@ reset_quick:                        /* 案内の画面から起動し直す時�
 start_game:
     move.w #0x2700,%sr
     movea.l #STACK,%sp
-    move.b #0,VEC_RAM
+    VEC_BIOS
     bsr sprites_clear
     bsr fix_clear
     bsr palette_clear
@@ -329,7 +347,7 @@ start_game:
 enter_user:
     move.w #0x2700,%sr
     movea.l #STACK,%sp
-    move.b #0,VEC_RAM
+    VEC_BIOS
     bclr #7,SYSMODE
     moveq #0,%d0
     tst.b REQ_NEXT
@@ -350,7 +368,7 @@ enter_user:
     move.b %d0,REQ
     ori.b #0x80,%d0
     move.b %d0,SYSMODE
-    move.b #0xff,VEC_RAM            /* ここから、割り込みはゲームのベクターへ */
+    VEC_GAME                        /* ここから、割り込みはゲームのベクターへ */
     bsr clear_data_regs
     move.b REQ,%d0
     lea 0x108000,%a5                /* 公開資料の BIOS の作業 RAM の基準 */
@@ -370,7 +388,7 @@ clear_data_regs:
 sys_return:
     move.w #0x2700,%sr
     movea.l #STACK,%sp
-    move.b #0,VEC_RAM
+    VEC_BIOS
     bclr #7,SYSMODE
     move.w #0x4000,LSPCMODE         /* タイマー割り込みを止める */
     move.l #0x10ff00,0x10fdbe
@@ -424,7 +442,7 @@ message:
     move.w #0x2700,%sr
     movea.l (%sp)+,%a5              /* 戻り先を取り出して、スタックを作り直す */
     movea.l #STACK,%sp
-    move.b #0,VEC_RAM
+    VEC_BIOS
     move.b #0,VIDEO_ON
     move.b #0,Z80_RUN
     move.b #1,SPR_OFF
@@ -560,56 +578,7 @@ start_check:
     bsr clear_data_regs
     jsr 0x128
 9:  rts
-/* 2 人分の入力と、開始・セレクトを読む。 */
-read_pads:
-    lea 0x10fd94,%a0
-    move.b 0x300000,%d0
-    bsr capture_pad
-    lea 0x10fd9a,%a0
-    move.b 0x340000,%d0
-    bsr capture_pad
-    move.l 0x10fd94,0x10fee8        /* 同じ内容の写し（公開資料の新しい形式の入力） */
-    move.w 0x10fd98,0x10feec
-    move.l 0x10fd9a,0x10feee
-    move.w 0x10fd9e,0x10fef2
-    move.b 0x380000,%d0
-    not.b %d0
-    andi.b #15,%d0                  /* ビット 0・1＝1P の開始・セレクト、2・3＝2P */
-    move.b STAT,%d1
-    not.b %d1
-    and.b %d0,%d1
-    move.b %d0,STAT
-    move.b %d1,STAT+1
-    move.b %d0,0x10fedc
-    move.b %d1,0x10fedd
-    rts
-/* D0＝反転前の入力、A0＝記録先。+1 前回、+2 今回、+3 押した瞬間、+4 押した瞬間と自動連射、+5 連射の残り時間。
-   押し続けると 16 回目の垂直帰線から 8 回ごとに +4 が立つ。 */
-capture_pad:
-    not.b %d0
-    move.b 2(%a0),%d1
-    move.b %d1,1(%a0)
-    move.b %d0,2(%a0)
-    cmp.b %d0,%d1
-    bne 1f
-    subq.b #1,5(%a0)
-    bpl 2f
-    move.b #8,5(%a0)
-    move.b %d0,4(%a0)
-    bra 3f
-1:  move.b #16,5(%a0)
-    move.b %d0,4(%a0)
-    bra 3f
-2:  clr.b 4(%a0)
-3:  not.b %d1
-    and.b %d0,%d1
-    move.b %d1,3(%a0)
-    rts
-/* コントローラーの種別を、標準の 1 にする。 */
-controller_setup:
-    move.b #1,0x10fd94
-    move.b #1,0x10fd9a
-    rts
+    .include "pads.s"
 /* 家庭用にはクレジットが無いので、要求された数をそのまま認める。 */
 credit_check:
 nothing:
@@ -777,7 +746,8 @@ cd_send:
     move.l (%sp)+,%d2
     move.w (%sp)+,%sr
     rts
-/* 通信が D0 回成功するまで待つ。返事が来ない時は 2 秒でやめる。D0・D1 を壊す。 */
+/* 通信が D0 回成功するまで待つ。通信の割り込みが 150 回（2 秒分）来ても成功しない時は、やめる。
+   時間は通信の割り込みの回数で数えるので、割り込みそのものが来なくなると終わらない。D0・D1 を壊す。 */
 cd_wait_seq:
     add.w CD_SEQ,%d0
     move.w CD_TICK,%d1
@@ -1025,18 +995,20 @@ bcd_next:
     rts
 
 /* ---- DMA ---- */
-/* A0＝元、A1＝先、D1＝語数、A2＝命令列。終わるまで CPU は止まる。D0・A2〜A4 を壊す。 */
+/* A0＝元、A1＝先、D1＝語数、A2＝命令列。終わるまで CPU は止まる。D0・A2〜A4 を壊す。
+   停止（+$61 へ 0）は、必ず番地より先に書く。NeoCD では、停止を書くと番地・語数・命令列が全部 0 に戻るため。 */
 dma_start:
     move.l %a1,%d0
     lea DMA,%a3
+    move.b #0,0x61(%a3)
     move.l %a0,0x64(%a3)
     bra 1f
 /* D0＝先、D1＝語数。元はデコーダーのバッファー。この命令列では、$64 が先になる。 */
 dma_start_cd:
     lea DMA,%a3
+    move.b #0,0x61(%a3)
     move.l %d0,0x64(%a3)
-1:  move.b #0,0x61(%a3)
-    move.l %d0,0x68(%a3)
+1:  move.l %d0,0x68(%a3)
     clr.w 0x6c(%a3)
     move.l %d1,0x70(%a3)
     lea 0x7e(%a3),%a4
@@ -1620,7 +1592,7 @@ file_add:
     movea.l (%sp)+,%a0
     rts
 /* ゲームが呼ぶ（LOADFILE・LOADFILEX）。A0＝{0 で終わる名前, バンク 1 バイト, 偶数にそろえて転送先のロング}の一覧。
-   名前が空なら終わり。レジスターは全部戻す。 */
+   名前が空なら終わり。D0〜A6 と、割り込みの許可の状態を戻す。 */
 loadfile:                           /* ローディング画面を出す */
     move.b #1,LD_SHOW
     bra 1f
@@ -1629,12 +1601,14 @@ loadfilex:                          /* 出さない */
 1:  movem.l %d0-%d7/%a0-%a6,-(%sp)
     move.w SYSMODE,-(%sp)
     move.w %sr,-(%sp)
+    move.w #0x2700,%sr              /* ベクターと変数を切り替え終わるまで、割り込みを止める */
+    bsr vector_release              /* ゲームのベクターを戻す。BIOS のベクターに切り替えた後では、$68 を読んでもゲームの値が見えない */
     move.w 0x10fdc2,-(%sp)
     move.b #1,0x10fdc2              /* 読み込みの間は、表示命令を実行しない */
     bclr #7,SYSMODE
     move.b #1,CD_LOAD               /* 先に印を立てる：この後は cdda_tick が CD の割り込みを止めない */
     move.b #1,CD_IRQ                /* 読むファイルが 1 つも無くても、最後の一時停止の返事を待てるようにする */
-    move.b #0,VEC_RAM               /* プログラムを上書きされても割り込みを受けられるように、BIOS のベクターにする */
+    VEC_BIOS                        /* プログラムを上書きされても割り込みを受けられるように、BIOS のベクターにする */
     move.w #0x2000,%sr
     lea FILETAB,%a3
     clr.b (%a3)
@@ -1653,19 +1627,20 @@ loadfilex:                          /* 出さない */
     bsr file_add
     dbra %d7,1b
 2:  bsr load_all
+    move.w #0x2700,%sr              /* 元の状態に戻し終わるまで、割り込みを止める。途中でゲームの割り込みの処理が動かないようにする */
     clr.b CD_LOAD
     move.b #1,AU_READY
     move.w (%sp)+,0x10fdc2
     move.w (%sp)+,%d0
-    move.b #0xff,VEC_RAM
-    move.w %d0,%sr
     move.w (%sp)+,SYSMODE
+    VEC_GAME
+    move.w %d0,%sr                  /* 呼ばれた時の割り込みの許可に戻す */
     movem.l (%sp)+,%d0-%d7/%a0-%a6
     rts
 /* FILETAB のファイルを順に読み込む。 */
 load_all:
     /* 曲の再生と読み込みは同時に出来ない */
-    bsr vector_release              /* 曲が始まるのを待っていた時も、ゲームの割り込みを戻してから読む */
+    bsr vector_release              /* LOADFILE から来た時は、入口で済んでいるので何もしない */
     clr.b AU_STATE
     /* 全部のセクター数を数え、1 セクターごとの進み具合を決める */
     bsr files_find
@@ -1798,11 +1773,11 @@ load_file:
     lea VEC_COPY,%a1
     move.w %sr,%d1
     move.w #0x2700,%sr
-    move.b #0xff,VEC_RAM            /* 読み込みの間は、先頭 $80 バイトに BIOS のベクターが見えている。RAM の方を写す */
+    VEC_GAME                        /* 読み込みの間は、先頭 $80 バイトに BIOS のベクターが見えている。RAM の方を写す */
     moveq #0x80/4-1,%d0
 8:  move.l (%a0)+,(%a1)+
     dbra %d0,8b
-    move.b #0,VEC_RAM
+    VEC_BIOS
     move.w %d1,%sr
     move.w #0x780/4-1,%d0
 8:  move.l (%a0)+,(%a1)+
@@ -1817,390 +1792,7 @@ load_bus:
 1:  cmp.b %d0,%d0
     rts
 
-/* ---- セーブデータ（内蔵バックアップ RAM） ---- */
-/* ゲームが呼ぶ（CARD）。C_CMD の処理を行い、結果を C_ANS に入れる。レジスターは全部戻す。
-   結果：0＝成功、$80＝カードが無い、$81＝初期化されていない、$82＝データが無い、$83＝管理用の表が壊れている、$84＝空きが無い、$85＝書き込めない。 */
-card:
-    movem.l %d0-%d7/%a0-%a6,-(%sp)
-    moveq #0,%d0
-    move.b %d0,0x3a0019             /* 通常のデータの読み書きを選ぶ */
-    move.b %d0,0x380011             /* カードのバンク 0 */
-    move.w #0x80,%d0
-    move.b 0x380000,%d1             /* ビット 4・5＝カードが無い、ビット 6＝書き込み禁止 */
-    move.b %d1,%d2
-    andi.b #0x30,%d2
-    bne 9f
-    moveq #0,%d2
-    move.b C_CMD,%d2
-    cmpi.b #7,%d2
-    bhi 8f
-    btst #6,%d1
-    beq 1f
-    move.w #0x85,%d0
-    lea card_writes(%pc),%a0
-    tst.b (%a0,%d2.w)
-    bne 9f
-1:  tst.b %d2
-    beq 2f
-    bsr card_marked
-    beq 2f
-    move.w #0x81,%d0
-    bra 9f
-2:  add.w %d2,%d2
-    move.w card_table(%pc,%d2.w),%d2
-    jsr card_table(%pc,%d2.w)
-    bra 9f
-8:  moveq #0,%d0
-9:  move.b %d0,C_ANS
-    movem.l (%sp)+,%d0-%d7/%a0-%a6
-    rts
-card_table:
-    .word card_format-card_table,card_search-card_table,card_load-card_table,card_save-card_table
-    .word card_delete-card_table,card_title-card_table,card_name_set-card_table,card_name_get-card_table
-card_writes:                        /* 書き込みをする処理 */
-    .byte 1,0,0,1,1,0,1,0
-card_mark:                          /* 初期化済みの目印 */
-    .ascii "NEO-GEO"
-    .byte 0x80
-/* 目印があれば Z=1。D0・D1・A0・A1 を壊す。 */
-card_marked:
-    lea CARD+0x40,%a0
-    lea card_mark(%pc),%a1
-    moveq #7,%d1
-1:  move.b (%a0),%d0
-    addq.l #4,%a0
-    cmp.b (%a1)+,%d0
-    bne 2f
-    dbra %d1,1b
-    moveq #0,%d0
-2:  rts
-/* 起動の時に呼ぶ。1 度も使っていない（全部 0 か全部 $FF の）バックアップ RAM なら、初期化しておく。
-   ほかのデータが入っている時は消さない。 */
-card_boot:
-    lea CARD,%a0
-    move.b (%a0),%d0
-    beq 1f
-    cmpi.b #0xff,%d0
-    bne 9f
-1:  move.w #8191,%d1
-2:  cmp.b (%a0),%d0
-    bne 9f
-    addq.l #2,%a0
-    dbra %d1,2b
-/* 初期化する。D0＝0 を返す。 */
-card_format:
-    move.b #0,WD
-    lea CARD,%a0
-    moveq #15,%d1                   /* 見出しの前半は 0 */
-1:  clr.b (%a0)
-    addq.l #2,%a0
-    dbra %d1,1b
-    moveq #15,%d1                   /* 名前は空白 */
-2:  move.b #0x20,(%a0)
-    addq.l #2,%a0
-    dbra %d1,2b
-    lea card_mark(%pc),%a1
-    moveq #7,%d1
-3:  move.b (%a1)+,(%a0)
-    addq.l #4,%a0
-    dbra %d1,3b
-    move.b 0x10fd83,(%a0)           /* 地域 */
-    move.b #5,CARD+2                /* 本物の BIOS が書く種類と版の値。+$14・+$16 は番地の範囲（$4000）の上位と下位 */
-    move.b #0x40,CARD+0x14
-    move.b #2,CARD+0x18
-    lea CDIR,%a0
-    moveq #127,%d1
-4:  move.b #0xff,(%a0)
-    addq.l #8,%a0
-    dbra %d1,4b
-    lea CFAT,%a0
-    moveq #127,%d1
-5:  moveq #0,%d0
-    cmpi.w #115,%d1                 /* 0〜12 番の 13 個が管理用 */
-    blo 6f
-    moveq #2,%d0
-6:  move.b %d0,(%a0)
-    addq.l #2,%a0
-    dbra %d1,5b
-/* CFAT の内容を確定して控えに写し、検査の値（合計）を書く。D0＝0 を返す。D1・A0 を壊す。
-   途中で電源が切れても、CFAT か控えのどちらかが必ず正しいように、CFAT の検査の値を先に書き、その後で控えを替える。 */
-card_sync:
-    lea CFAT,%a0
-    moveq #127,%d1
-    moveq #0,%d0
-1:  add.b (%a0),%d0
-    addq.l #2,%a0
-    dbra %d1,1b
-    move.b %d0,CARD+0x1a
-    lea CFAT,%a0
-    moveq #127,%d1
-2:  move.b (%a0),CFAT2-CFAT(%a0)
-    addq.l #2,%a0
-    dbra %d1,2b
-    move.b %d0,CARD+0x1c
-9:  moveq #0,%d0
-    rts
-/* 表の検査。片方だけ壊れていれば、もう片方から直す。使えるなら D0＝0・Z=1、だめなら D0＝$83。D1〜D3・A0・A1 を壊す。 */
-card_check:
-    move.b #0,WD
-    lea CFAT,%a0
-    bsr 5f
-    move.b %d0,%d2
-    bsr 5f                        /* 控えは CFAT の直後にある */
-    cmp.b CARD+0x1c,%d0
-    sne %d3
-    cmp.b CARD+0x1a,%d2
-    beq 2f
-    tst.b %d3
-    beq 1f
-    move.w #0x83,%d0
-    rts
-1:  lea CFAT2,%a0                   /* 控えから戻す */
-    moveq #127,%d1
-4:  move.b (%a0),CFAT-CFAT2(%a0)
-    addq.l #2,%a0
-    dbra %d1,4b
-    bra card_sync
-2:  tst.b %d3
-    bne card_sync
-    moveq #0,%d0
-    rts
-5:  moveq #0,%d0                    /* A0 からの 128 個の合計 */
-    moveq #127,%d1
-6:  add.b (%a0),%d0
-    addq.l #2,%a0
-    dbra %d1,6b
-    rts
-/* C_GAME・C_SUB のファイルを一覧から探す。あれば A0＝その 1 件・D1≧0、無ければ D1＝-1（N=1）。D0 を壊す。 */
-card_find:
-    lea CDIR,%a0
-    moveq #127,%d1
-1:  move.b (%a0),%d0
-    cmpi.b #0xff,%d0
-    beq 2f
-    cmp.b C_SUB,%d0
-    bne 2f
-    move.b 2(%a0),%d0
-    cmp.b C_GAME,%d0
-    bne 2f
-    move.b 4(%a0),%d0
-    cmp.b C_GAME+1,%d0
-    beq 3f
-2:  addq.l #8,%a0
-    dbra %d1,1b
-3:  tst.w %d1
-    rts
-/* D3＝区画の番号。A3＝その区画の先頭、A1＝CFAT の中のその区画の場所。D3 の上位は 0 にする。D0 を壊す。 */
-card_block:
-    andi.l #0x7f,%d3
-    move.l %d3,%d0
-    lsl.l #7,%d0
-    lea CARD,%a3
-    adda.l %d0,%a3
-    lea CFAT,%a1
-    adda.l %d3,%a1
-    adda.l %d3,%a1
-    rts
-/* D3 から始まる区画のつながりを、全部空きにする。データ用の 13〜127 番でなければ、そこで終わる
-   （一覧や表が壊れていた時に、管理用の区画を空きにしないため）。D0・D3・A1・A3 を壊す。 */
-card_free:
-1:  cmpi.b #13,%d3                  /* 符号付きの比較なので、128 以上も「小さい」になる */
-    blt 2f
-    bsr card_block
-    move.b (%a1),%d3
-    clr.b (%a1)
-    bra 1b
-2:  rts
-/* 1：このゲームのデータの番号を、C_SUB のビットの列で返す。 */
-card_search:
-    lea CDIR,%a0
-    moveq #127,%d1
-    moveq #0,%d2
-1:  move.b (%a0),%d0
-    cmpi.b #0xff,%d0
-    beq 2f
-    move.b 2(%a0),%d3
-    cmp.b C_GAME,%d3
-    bne 2f
-    move.b 4(%a0),%d3
-    cmp.b C_GAME+1,%d3
-    bne 2f
-    andi.w #15,%d0
-    bset %d0,%d2
-2:  addq.l #8,%a0
-    dbra %d1,1b
-    move.w %d2,C_SUB
-    moveq #0,%d0
-    rts
-/* 2：データを C_PTR へ C_SIZE バイト読む。C_PTR は読み終わりを指す。 */
-card_load:
-    bsr card_check
-    bne 9f
-    andi.b #15,C_SUB
-    bsr card_find
-    bmi 8f
-    movea.l C_PTR,%a4
-    move.w C_SIZE,%d7
-    move.b 6(%a0),%d3
-1:  bsr card_block
-    moveq #63,%d6
-2:  tst.w %d7
-    beq 3f
-    move.b (%a3),(%a4)+
-    addq.l #2,%a3
-    subq.w #1,%d7
-    dbra %d6,2b
-    move.b (%a1),%d3
-    cmpi.b #3,%d3
-    bhs 1b
-3:  move.l %a4,C_PTR
-    moveq #0,%d0
-9:  rts
-8:  move.w #0x82,%d0
-    rts
-/* 3：C_PTR から C_SIZE バイトを保存する。先に空きを数え、足りなければ何も書かない。
-   途中で電源が切れても古いデータか新しいデータが残るように、新しいデータの区画を確定 → 一覧の 1 バイトを切り替え →
-   古い区画を空きにする、の順に行う。 */
-card_save:
-    bsr card_check
-    bne 9f
-    andi.b #15,C_SUB
-    lea CDIR,%a2                    /* 一覧の空き */
-    moveq #127,%d1
-1:  cmpi.b #0xff,(%a2)
-    beq 2f
-    addq.l #8,%a2
-    dbra %d1,1b
-    bra 8f
-2:  moveq #0,%d7
-    move.w C_SIZE,%d7
-    beq 9f
-    move.l %d7,%d5
-    addi.l #63,%d5
-    lsr.l #6,%d5                    /* 要る区画の数 */
-    lea CFAT+13*2,%a0               /* 0〜12 番は管理用なので、空きに見えても使わない */
-    moveq #114,%d1
-3:  tst.b (%a0)
-    bne 4f
-    subq.w #1,%d5
-4:  addq.l #2,%a0
-    dbra %d1,3b
-    tst.w %d5
-    bgt 8f
-    movea.l C_PTR,%a4
-    lea 6(%a2),%a5                  /* 次の区画の番号を書く場所 */
-    moveq #13,%d4
-5:  move.w %d4,%d3                  /* 空きの区画を順に使う */
-    addq.w #1,%d4
-    bsr card_block
-    tst.b (%a1)
-    bne 5b
-    move.b #1,(%a1)
-    move.b %d3,(%a5)
-    movea.l %a1,%a5
-    moveq #63,%d6
-6:  move.b (%a4)+,(%a3)
-    addq.l #2,%a3
-    subq.l #1,%d7
-    beq 7f
-    dbra %d6,6b
-    move.b #0,WD
-    bra 5b
-7:  bsr card_sync                   /* 新しい区画を確定する */
-    bsr card_find
-    bmi 10f
-    move.b 6(%a0),%d3               /* 同じ番号の古いデータがある：一覧の場所は使い続け、中身だけ替える */
-    move.b 6(%a2),6(%a0)
-    bsr card_free
-    bra card_sync
-10: move.b C_GAME,2(%a2)
-    move.b C_GAME+1,4(%a2)
-    move.b C_SUB,(%a2)              /* 番号を最後に書くと、この 1 件が有効になる */
-    moveq #0,%d0
-    rts
-8:  move.w #0x84,%d0
-9:  rts
-/* 4：データを消す。 */
-card_delete:
-    bsr card_check
-    bne 9f
-    bsr card_find
-    bmi 8f
-    move.b #0xff,(%a0)
-    move.b 6(%a0),%d3
-    bsr card_free
-    bra card_sync
-8:  move.w #0x82,%d0
-9:  rts
-/* 5：C_SIZE 番目（0 から）のデータの、先頭 20 バイト（題名）を C_PTR へ読む。C_GAME・C_SUB にその持ち主を入れ、C_SIZE を 1 進める。 */
-card_title:
-    bsr card_check
-    bne 9f
-    lea CDIR,%a0
-    moveq #127,%d1
-    move.w C_SIZE,%d2
-1:  cmpi.b #0xff,(%a0)
-    beq 2f
-    subq.w #1,%d2
-    bmi 3f
-2:  addq.l #8,%a0
-    dbra %d1,1b
-    move.w #0x82,%d0
-    rts
-3:  move.b (%a0),%d0
-    andi.b #15,%d0
-    move.b %d0,C_SUB
-    move.b 2(%a0),C_GAME
-    move.b 4(%a0),C_GAME+1
-    addq.w #1,C_SIZE
-    move.b 6(%a0),%d3
-    bsr card_block
-    movea.l %a3,%a0
-    moveq #19,%d1
-/* A0 の D1＋1 文字を C_PTR へ写す。$FF（何も無い）は 0 にする。 */
-card_text:
-    movea.l C_PTR,%a1
-1:  move.b (%a0),%d0
-    addq.l #2,%a0
-    cmpi.b #0xff,%d0
-    bne 2f
-    moveq #0,%d0
-2:  move.b %d0,(%a1)+
-    dbra %d1,1b
-    moveq #0,%d0
-9:  rts
-/* 6：使う人の名前 16 文字を書く。 */
-card_name_set:
-    movea.l C_PTR,%a1
-    lea CARD+0x1e,%a0
-    move.b #0xff,(%a0)
-    moveq #15,%d1
-1:  addq.l #2,%a0
-    move.b (%a1)+,(%a0)
-    dbra %d1,1b
-    moveq #0,%d0
-    rts
-/* 7：使う人の名前 16 文字を読む。 */
-card_name_get:
-    lea CARD+0x1e,%a0
-    tst.b (%a0)
-    bne 1f
-    move.w #0x82,%d0
-    rts
-1:  addq.l #2,%a0
-    moveq #15,%d1
-    bra card_text
-/* ゲームが呼ぶ（CARD_ERROR）。C_ANS の失敗をユーザーに知らせる処理。初期化されていない時は、ここで初期化する。 */
-card_error:
-    cmpi.b #0x81,C_ANS
-    bne 1f
-    movem.l %d0-%d1/%a0-%a1,-(%sp)
-    bsr card_format
-    movem.l (%sp)+,%d0-%d1/%a0-%a1
-    clr.b C_ANS
-1:  rts
-    .even
-
+    .include "card.s"
 /* ---- CD-DA ---- */
 /* ゲームが呼ぶ。D0 の上位バイト＝命令、下位バイト＝トラック（BCD）。
    命令：0＝くり返し再生、1＝1 回再生、2＝一時停止、3＝再開。4〜7 は同じ動きで、始まるまでゲームを待たせる版。レジスターは戻す。 */
