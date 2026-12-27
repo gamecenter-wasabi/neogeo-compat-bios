@@ -3,10 +3,11 @@
 役割：MAME 以外のエミュレーターでも、自作の BIOS でゲームが動くかを確認する。
 呼ばれる所：regress_libretro.py と、手での確認。
 使い方：python run_libretro.py コアの.dll BIOS のフォルダ ゲームのファイル フレームの数 出力のフォルダ
-        [--shots 300,600] [--every 120] [--set 名前=値 …] [--keys 1200:Start,1560:B] [--mash 1560] [--ram 600] [--log]
-・--every：この間隔ごとにも画面を残す。--set：コアの設定。--keys：そのフレームから 8 フレームだけ押すボタン。
+        [--shots 300,600] [--every 120] [--set 名前=値 …] [--keys 1200:Start,1560:B] [--mash 1560] [--ram 600] [--wav] [--log]
+・--every：この間隔ごとにも画面を残す。--set：コアの設定。--keys：そのフレームから 8 フレームだけ押すボタン。2400:B:90 のように書くと、90 フレーム押し続ける。
 ・--mash：このフレームから、約 1 秒ごとに B（ネオジオの A ボタン）を 8 フレームずつ押す。
 ・--ram 600,900：そのフレームのメインメモリーを ramフレーム.bin に残す（コアが見せている物を、そのままの並びで）。
+・--wav：コアが出した音を sound.wav に残す（16 ビットのステレオ。速さはコアが答えた値）。
 ・--log：コアの設定の一覧と、コアのログを全部出す。
 終わりの番号：0＝最後まで動いた、2＝ゲームを読み込めなかった。
 """
@@ -15,6 +16,7 @@ import argparse
 import ctypes as C
 import pathlib
 import sys
+import wave
 
 from PIL import Image
 
@@ -27,7 +29,7 @@ ap.add_argument("core"), ap.add_argument("system"), ap.add_argument("content")
 ap.add_argument("frames", type=int), ap.add_argument("out")
 ap.add_argument("--shots", default=""), ap.add_argument("--every", type=int, default=0)
 ap.add_argument("--set", action="append", default=[]), ap.add_argument("--keys", default="")
-ap.add_argument("--ram", default=""), ap.add_argument("--mash", type=int, default=0), ap.add_argument("--log", action="store_true")
+ap.add_argument("--ram", default=""), ap.add_argument("--mash", type=int, default=0), ap.add_argument("--log", action="store_true"), ap.add_argument("--wav", action="store_true")
 arg = ap.parse_args()
 
 out = pathlib.Path(arg.out).resolve()
@@ -43,8 +45,8 @@ content = str(pathlib.Path(arg.content).resolve()).encode()
 # 決めた時刻に押すボタンの集まり（フレーム、パッドの番号）
 held = set()
 for item in filter(None, arg.keys.split(",")):
-    at, name = item.split(":")
-    held |= {(int(at) + n, PAD[name]) for n in range(HOLD)}
+    at, name, *long = item.split(":")                       # long＝押し続けるフレームの数（書かない時は HOLD）
+    held |= {(int(at) + n, PAD[name]) for n in range(int(long[0]) if long else HOLD)}
 
 
 class Variable(C.Structure):
@@ -136,8 +138,24 @@ def on_input(port, device, _index, button):
     return int((f, button) in held)
 
 
-on_sample = SAMPLE(lambda _l, _r: None)                     # 音は使わない
-on_batch = BATCH(lambda _d, n: n)
+sound = []                                                  # --wav の時だけ、コアが渡した音を順にためる
+
+
+@SAMPLE
+def on_sample(left, right):
+    """音を 1 組ずつ渡すコアのための受け取り口。"""
+    if arg.wav:
+        sound.append(left.to_bytes(2, "little", signed=True) + right.to_bytes(2, "little", signed=True))
+
+
+@BATCH
+def on_batch(data, count):
+    """音をまとめて渡すコアのための受け取り口。1 組は 4 バイト（16 ビット×左右）。"""
+    if arg.wav:
+        sound.append(C.string_at(data, count * 4))
+    return count
+
+
 on_poll = POLL(lambda: None)
 
 
@@ -174,6 +192,12 @@ if loaded:
         if f in ram_at:                                     # 2＝メインメモリー（libretro.h の RETRO_MEMORY_SYSTEM_RAM）
             data, size = core.retro_get_memory_data(2), core.retro_get_memory_size(2)
             (out / f"ram{f:05d}.bin").write_bytes(C.string_at(data, size) if data else b"")
+if loaded and arg.wav:
+    timing = (C.c_double * 8)()                             # retro_system_av_info。画面の情報 20 バイトの後ろ（24 バイト目から）に、fps・音の速さが続く
+    core.retro_get_system_av_info(timing)
+    with wave.open(str(out / "sound.wav"), "wb") as f:
+        f.setnchannels(2), f.setsampwidth(2), f.setframerate(round(timing[4]))
+        f.writeframes(b"".join(sound))
 if arg.log or not loaded:
     for key, value in sorted(now["asked"].items()):
         print("設定", key.decode(), (value or b"").decode("utf-8", "replace"))

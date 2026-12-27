@@ -106,6 +106,9 @@
     .equ UP_BUSY,0x10fb3f           /* 1＝ゲームが呼んだ UPLOAD の転送中 */
     .equ LD_ON,0x10fb3d             /* 1＝ローディング画面を出している間（loading.s） */
     .equ TOC_LAST,0x10fb38          /* 最後のトラック（BCD） */
+    .equ TOC_DATA,0x10fb6c          /* 1＝1 曲目がデータ（ゲームのディスク）、0＝音楽 CD */
+    .equ PL_ON,0x10fb6d             /* 1＝CD プレーヤーの画面（player.s）。ドライブに今の位置を聞き続ける。2＝位置と、曲の番号を交互に聞く */
+    .equ PL_WANT,0x10fb6e           /* 0 以外＝起動し直した後、ゲームを始めずに CD プレーヤーへ行く */
     .equ DIR_N,0x10fb3a             /* DIRTAB の件数 */
     .equ DIR_MORE,0x10fb39          /* 1＝DIRTAB に入り切らなかったファイルがある */
     .equ ROOT_LBA,0x10fb54          /* ルートディレクトリの位置と、セクター数 */
@@ -209,7 +212,7 @@
     ABS_JMP nothing                 /* 54C */
     ABS_JMP loadfile                /* 552 */
     ABS_JMP nothing                 /* 558 */
-    ABS_JMP reset                   /* 55E：CD プレーヤーへ */
+    ABS_JMP reset_player            /* 55E：CD プレーヤーへ */
     ABS_JMP loadfilex               /* 564 */
     ABS_JMP cdda_command            /* 56A */
     ABS_JMP video_enable            /* 570 */
@@ -235,7 +238,10 @@
 reset:
     moveq #1,%d7                    /* 起動画面を出す */
     bra 1f
-reset_quick:                        /* 案内の画面と、ゲーム中の A+B+C+スタートから起動し直す時：起動画面を出さない */
+reset_player:                       /* ゲーム中の A+B+C+スタートと、ゲームが $C0055E を呼んだ時：起動画面を出さず、CD プレーヤーへ */
+    moveq #-1,%d7
+    bra 1f
+reset_quick:                        /* 案内の画面と CD プレーヤーから起動し直す時：起動画面を出さない */
     moveq #0,%d7
 1:  move.w #0x2700,%sr
     movea.l #STACK,%sp
@@ -266,7 +272,8 @@ reset_quick:                        /* 案内の画面と、ゲーム中の A+B+
     bsr fix_clear
     bsr sprites_clear
     tst.b %d7
-    beq 1f
+    smi PL_WANT
+    ble 1f
     jsr splash_start
 1:
     /* 地域：レジスターの上位バイトを反転した下位 3 ビット。0＝日本、1＝米国、2＝欧州 */
@@ -311,6 +318,11 @@ reset_quick:                        /* 案内の画面と、ゲーム中の A+B+
     bne 1f
     lea msg_no_disc(%pc),%a0        /* ディスクが無い：入れられるまで待つ */
     bra disc_wait
+1:  tst.b PL_WANT                   /* 音楽 CD か、プレーヤーへ行く起動なら、ゲームを読まない */
+    bne 2f
+    tst.b TOC_DATA
+    bne 1f
+2:  jmp player_main
 1:  bsr dir_read
     jsr loading_logo
     bsr ipl_parse
@@ -581,7 +593,7 @@ sys_io:
     movem.l (%sp)+,%d0-%d7/%a0-%a6
     rts
 /* A・B・C を押したまま、スタートかセレクトが押された瞬間を調べる。sys_io から、入力を読んだ直後に呼ばれる。1P・2P のどちらでもよい。
-     スタート：ディスクの読み込みからやり直す（本物は CD プレーヤーの画面へ戻る。自作にはまだ無い）。
+     スタート：CD プレーヤーの画面へ行く。そこでスタートを押すと、ディスクを読み直してゲームを始める。
      セレクト：ゲームが SYSTEM_RETURN を呼んだ時と同じ処理へ進み、デモとタイトルへ戻る。
    当てはまる時は、呼び出し元へ戻らない（進んだ先で、スタックと割り込みを初めの状態にする）。
    当てはまらない時は、D0・D2 だけを壊して戻る。A0 は、この後でゲームへ渡る値が変わらないように使わない。
@@ -612,7 +624,7 @@ reset_check:
 2:  and.b STAT+1,%d2                /* 押された瞬間。ビット 0・2＝スタート、1・3＝セレクト */
     moveq #5,%d0
     and.b %d2,%d0
-    bne reset_quick                 /* 両方が同時なら、本物と同じくスタートを先に見る */
+    bne reset_player                /* 両方が同時なら、本物と同じくスタートを先に見る */
     tst.b %d2
     bne sys_return
 9:  rts
@@ -691,6 +703,9 @@ irq_drive:
     move.l CD_TMP+4,CD_RX+4
     move.w CD_TMP+8,CD_RX+8
     addq.w #1,CD_SEQ
+    tst.b PL_ON
+    beq 3f
+    jsr player_rx                   /* CD プレーヤーに、今の位置を渡す */
 3:  bsr queue_take
     lea CD_TX,%a0
     moveq #9,%d2
@@ -782,7 +797,16 @@ packet_sum:
 cd_idle_packet:
     moveq #0,%d0
     moveq #0,%d1
-    tst.b CD_BUSY
+    tst.b PL_ON                     /* CD プレーヤーの間は、命令 2 の種類 0（ディスクの位置）を聞く。PL_ON＝2 の間は、種類 2（曲の番号）と交互 */
+    beq.s 2f
+    moveq #2,%d0
+    cmp.b PL_ON,%d0
+    bne.s cd_send
+    btst #0,CD_SEQ+1
+    beq.s cd_send
+    move.l #0x020000,%d1
+    bra.s cd_send
+2:  tst.b CD_BUSY
     beq.s cd_send
     addq.b #1,CD_ASK
     moveq #3,%d1
@@ -835,6 +859,7 @@ toc_read:
     moveq #4,%d3                    /* 種類 4：最初と最後のトラック */
     moveq #0,%d4
     clr.b TOC_LAST
+    clr.b TOC_DATA
     bsr toc_query
     bne 9f                          /* 返事が来ない時は、ディスクが無い物として扱う */
     move.b CD_RX+4,%d0
@@ -868,7 +893,11 @@ toc_store:
     move.b %d0,(%a2)+
     dbra %d1,1b
     bclr #7,-1(%a2)
-    clr.b (%a2)+
+    beq 2f
+    cmpi.b #1,%d4                   /* 1 曲目がデータなら、ゲームのディスク */
+    bne 2f
+    move.b #1,TOC_DATA
+2:  clr.b (%a2)+
 9:  rts
 /* 目次の種類 D3・トラック D4 を聞き、同じ種類の返事が来るまで待つ。最大 20 回聞き直す。返事が来れば Z=1、来なければ Z=0。 */
 toc_query:
@@ -2137,6 +2166,7 @@ lsp_init:
     .include "screen_data.s"
     .include "splash.s"
     .include "loading.s"
+    .include "player.s"
 
     /* 真説サムライスピリッツ 武士道烈伝 は、読み込みの間、ここから 16KB を FIX のタイル 0〜$1FF へ直接写し、画面の余白に使う。
        空白のタイルにしておく。 */

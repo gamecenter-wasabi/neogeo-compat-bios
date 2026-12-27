@@ -7,7 +7,7 @@ from pathlib import Path
 EXPECTED = {
     "mvs_cart_boot.bin": "e72a5db15d78f3e45bf197659bfe92d7795931c173c9d5697325bac757c11e0f",
     "mvs_sound_boot.bin": "fb2670e9ea89e75cd739e1595891939266fe4a7d75dd28fb803cd8768b3a86f2",
-    "neocd.bin": "530e5d7a78fd87f76c97de63380546c0b08dedc53179d546fc56d1c20770d44f",
+    "neocd.bin": "211793bd07c533e411872808906750ab24af316174f7504eaaae03c840c70cfe",
     "neo-epo.bin": "292b8c658537770161ad8744c334630120274195251847f6085b2b9f7303216f",  # AES。エミュレーターが読む形（2 バイトごとに入れ替えた並び）
     "neo-po.bin": "0de61e264b160e6c6b68a4531a0abb60595f266d5b98450b908f267135c6ef77",
     "000-lo.lo": "2a76f023dc578804c6bcd58ed514ffc04fcb433b3bd75d4452575ffda57a0707",
