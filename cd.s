@@ -68,6 +68,8 @@
     .equ CD_BUSY,0x10f6b6           /* 1＝読み込み中。最後のセクターで 0 に戻す */
     .equ CD_WANT,0x10f6c8           /* 次に欲しいセクターの分・秒・フレーム（BCD） */
     .equ SEC_KIND,0x10fe0f          /* セクターの転送先の種類（UP_KIND と同じ番号）。15＝SECBUF に置くだけ */
+    .equ INDEX_N,0x10fe84           /* 読み込み中に、市販の CD かどうかを判定した回数（およそ 4 セクターに 1 回。1 バイト。一周したら INDEX_OK も 0 に戻す） */
+    .equ INDEX_OK,0x10fe85          /* 市販の CD と判定した回数。ゲームが見る。いつも INDEX_N と同じにする（index_check の説明） */
     .equ SYSMODE,0x10fd80           /* ビット 7＝ゲームが垂直帰線を受け持っている */
     .equ REQ_NEXT,0x10fd81
     .equ REQ,0x10fdae
@@ -89,6 +91,7 @@
     .equ CD_SEQ,0x10fb20            /* 通信が成功した回数 */
     .equ CD_TICK,0x10fb22           /* 通信の割り込みの回数。75 で 1 秒 */
     .equ CD_LBA,0x10fb28            /* 読み始める位置（セクター番号）。1 セクター読むごとに 1 進む */
+    .equ CD_ASK,0x10fb2c            /* 読み込み中にドライブへ聞く内容の順番（下位 2 ビット） */
     .equ VBL_WAIT,0x10fb2e          /* 垂直帰線の割り込みで 0 に戻る */
     .equ AU_STATE,0x10fb2f          /* 0＝止まっている、1＝再生が始まるのを待つ、2＝再生中 */
     .equ AU_CMD,0x10fb30
@@ -96,6 +99,8 @@
     .equ AU_SEQ,0x10fb32
     .equ AU_MAIL,0x10fb34           /* Z80 が CD-DA の命令を書く場所（転送領域の番地）。0＝使わない */
     .equ AU_VEC,0x10fb24            /* 「待つ」命令の間に預かる、ゲームの垂直帰線のベクター。0＝預かっていない */
+    .equ AU_KEEP,0x10fb66           /* 0 以外＝鳴っている途中で止めた事がある。再開しても、曲の残り時間（AU_LEFT）を入れ直さない。
+                                       新しい曲を始める時と、ゲームを始める時に 0 に戻す */
     .equ AU_FIRST,0x10fb3c          /* 0＝ゲームが始まってから、CD-DA の命令がまだ来ていない */
     .equ SP_ON,0x10fb3e             /* 1＝起動画面を動かしている間 */
     .equ UP_BUSY,0x10fb3f           /* 1＝ゲームが呼んだ UPLOAD の転送中 */
@@ -230,7 +235,7 @@
 reset:
     moveq #1,%d7                    /* 起動画面を出す */
     bra 1f
-reset_quick:                        /* 案内の画面から起動し直す時：起動画面を出さない */
+reset_quick:                        /* 案内の画面と、ゲーム中の A+B+C+スタートから起動し直す時：起動画面を出さない */
     moveq #0,%d7
 1:  move.w #0x2700,%sr
     movea.l #STACK,%sp
@@ -241,7 +246,11 @@ reset_quick:                        /* 案内の画面から起動し直す時�
     move.b #0,VIDEO_ON
     move.b #1,SPR_OFF
     move.b #1,FIX_OFF
-    move.b #0,A_ENABLE
+    move.b #0,A_ENABLE              /* ゲームが転送の途中だった時のために、4 つのメモリーを元の回路へ戻す */
+    move.b #0,0xff0141              /* スプライト */
+    move.b #0,0xff0143              /* PCM */
+    move.b #0,0xff0147              /* Z80 */
+    move.b #0,0xff0149              /* FIX */
     move.b #0,Z80_RUN
     move.b #0,0xff0167              /* ドライブのリセット */
     move.b #0,0x3a0001              /* 影を消す */
@@ -284,8 +293,20 @@ reset_quick:                        /* 案内の画面から起動し直す時�
     move.b #1,CD_LOAD               /* 起動が済むまで、CD の割り込みを止めない */
     move.b #1,CD_IRQ
     move.w #0x2000,%sr
+    tst.b SP_ON                     /* 起動画面を出していない＝ゲーム中か案内の画面から来た */
+    bne 1f
+    moveq #6,%d0                    /* 命令 6：一時停止。ドライブは起動し直しても止まらず、前のゲームの曲を読み込みの間も鳴らし続けるため */
+    moveq #0,%d1
+    bsr cd_send
+    moveq #2,%d0                    /* 命令が送られて、返事が来るまで（通信 2 回分） */
+    bsr cd_wait_seq
+1:
     bsr toc_read                    /* 起動画面の裏で読む。画面の長さが曲の数で変わらないようにするため */
     jsr splash_end
+    /* 本物は、起動画面の処理に使った値がゲームの作業 RAM に残ったまま、ゲームを読み込む。
+       戦国伝承は $100080 の語を初期化せずにデモの番号として使うので、本物が残す値（記録した値は $0081）と同じにする。
+       0 のままだと、交互に流れる 2 種類のデモの順番が逆になる。起動画面を省く再起動でも、同じ値にそろえる。 */
+    move.w #0x0081,0x100080
     tst.b TOC_LAST
     bne 1f
     lea msg_no_disc(%pc),%a0        /* ディスクが無い：入れられるまで待つ */
@@ -311,6 +332,7 @@ start_game:
     clr.b MODE
     clr.b CD_LOAD
     clr.b AU_STATE
+    clr.b AU_KEEP
     clr.b AU_FIRST
     clr.l AU_VEC
     move.b #1,AU_READY
@@ -552,13 +574,50 @@ wait_vblank:
 sys_io:
     movem.l %d0-%d7/%a0-%a6,-(%sp)
     bsr read_pads
+    bsr reset_check
     bsr start_check
     bsr cdda_tick
     move.b #0,WD
     movem.l (%sp)+,%d0-%d7/%a0-%a6
     rts
+/* A・B・C を押したまま、スタートかセレクトが押された瞬間を調べる。sys_io から、入力を読んだ直後に呼ばれる。1P・2P のどちらでもよい。
+     スタート：ディスクの読み込みからやり直す（本物は CD プレーヤーの画面へ戻る。自作にはまだ無い）。
+     セレクト：ゲームが SYSTEM_RETURN を呼んだ時と同じ処理へ進み、デモとタイトルへ戻る。
+   当てはまる時は、呼び出し元へ戻らない（進んだ先で、スタックと割り込みを初めの状態にする）。
+   当てはまらない時は、D0・D2 だけを壊して戻る。A0 は、この後でゲームへ渡る値が変わらないように使わない。
+   CD-DA の準備中（曲のくり返しを除く）と読み込み中は受け付けない。途中でやめると、読み込み中を示す変数が残り、曲の処理が止まったままになるため。
+   本物が見るのは AU_READY と CD_BUSY だけ。残りは、この BIOS の読み込みの処理に合わせて足した。 */
+reset_check:
+    tst.b AU_READY
+    beq 9f
+    move.b CD_BUSY,%d0
+    or.b CD_LOAD,%d0
+    or.b UP_BUSY,%d0
+    or.b LOADING,%d0
+    bne 9f
+    move.b Q_OUT,%d0                /* ゲームが頼んだ、ドライブへの命令が残っている */
+    cmp.b Q_IN,%d0
+    bne 9f
+    moveq #0,%d2                    /* 押された瞬間のうち、A・B・C を押している人の分だけを残すマスク */
+    moveq #0x70,%d0                 /* ビット 4〜6＝A・B・C */
+    and.b 0x10fd96,%d0              /* 1P の、押している間 1 のボタン */
+    cmpi.b #0x70,%d0
+    bne 1f
+    moveq #3,%d2                    /* 1P の開始・セレクト */
+1:  moveq #0x70,%d0
+    and.b 0x10fd9c,%d0              /* 2P */
+    cmpi.b #0x70,%d0
+    bne 2f
+    ori.b #12,%d2                   /* 2P の開始・セレクト */
+2:  and.b STAT+1,%d2                /* 押された瞬間。ビット 0・2＝スタート、1・3＝セレクト */
+    moveq #5,%d0
+    and.b %d2,%d0
+    bne reset_quick                 /* 両方が同時なら、本物と同じくスタートを先に見る */
+    tst.b %d2
+    bne sys_return
+9:  rts
 /* 開始ボタンが押された瞬間に、ゲームの PLAYER_START（$128）を呼ぶ。START_FLAG のビット 0＝1P、ビット 1＝2P。
-   起動の途中（MODE＝0）と、曲の頭出し中は呼ばない。 */
+   起動の途中（MODE＝0）と、曲の頭出し中（くり返しを除く）は呼ばない。 */
 start_check:
     tst.b MODE
     beq 9f
@@ -717,10 +776,22 @@ packet_sum:
     not.b %d0
     andi.b #15,%d0
     rts
-/* 送る命令を「状態を聞く」（全部 0）にする。D0・D1・A0 を壊す。 */
+/* 送る命令を「状態を聞く」にする。D0・D1・A0 を壊す。
+   ふだんは命令 0（全部 0）。読み込み中は、本物と同じように命令 2 で、種類 0（ディスクの位置）・1（トラックの中の位置）・
+   2（トラックとインデックス）・6 を順番に聞く。聞く順番だけを本物に合わせてあり、種類 2 の返事が来た時に index_check を呼ぶ（返事の中の番号は使わない）。 */
 cd_idle_packet:
     moveq #0,%d0
     moveq #0,%d1
+    tst.b CD_BUSY
+    beq.s cd_send
+    addq.b #1,CD_ASK
+    moveq #3,%d1
+    and.b CD_ASK,%d1
+    cmpi.b #3,%d1
+    bne.s 1f
+    moveq #6,%d1                    /* 4 番目の種類は 6 */
+1:  swap %d1                        /* 引数の 2 桁目が種類（toc_query と同じ形） */
+    moveq #2,%d0
 /* D0＝命令の番号、D1 の下位 24 ビット＝引数（4 ビットが 6 個）を CD_TX に入れる。D0・D1・A0 を壊す。
    割り込みの中と外の両方から呼ぶので、書いている間は割り込みを止める。 */
 cd_send:
@@ -927,6 +998,10 @@ irq_sector:
     move.b #12,LC_REG
     move.b LC_DAT,%d0               /* STAT0 のビット 7：誤り訂正の結果が正しい */
     bpl 9f
+    cmpi.b #2,CD_RX+1               /* 最後の返事が「トラックとインデックス」の時だけ数える（本物と同じ回数）。読み込み中は、聞いた 4 回のうち 1 回がこの種類 */
+    bne.s 1f
+    bsr index_check
+1:
     move.b #8,LC_REG
     move.b LC_DAT,%d0               /* バッファーの中の、このセクターの先頭 */
     move.b LC_DAT,%d1
@@ -982,6 +1057,17 @@ irq_sector:
     bsr bcd_next
 9:  movem.l (%sp)+,%d0-%d7/%a0-%a6
     rte
+/* 市販の CD かどうかの判定。いつも合格にする。irq_sector から、最後の返事の種類が 2 の時に呼ぶ。壊すレジスターは無い（CCR だけ変わる）。
+   本物の BIOS は、ドライブが返したインデックス番号を、読む位置から決まる番号と比べて、一致した回数を INDEX_OK に入れる。
+   市販の CD を見分けるための処理と見られ、KOF '98 などは、ファイルを読んだ後の INDEX_OK が 8 回続けて 0 なら
+   「DISK I/O ERROR」を出して止まる。エミュレーターは正しいインデックス番号を返さない（MAME はいつも 0、NeoCD はいつも 1）ので、
+   市販の CD かどうかを見分けられない。そのため番号は比べず、いつも合格にする。 */
+index_check:
+    addq.b #1,INDEX_OK
+    addq.b #1,INDEX_N
+    bne.s 1f
+    clr.b INDEX_OK                  /* 回数が一周したら、本物と同じく両方を 0 に戻す */
+1:  rts
 /* -(A0) の BCD を 1 増やす。D2 に達したら 0 に戻して Z=1 を返す。 */
 bcd_next:
     move.b -(%a0),%d0
@@ -1819,6 +1905,7 @@ cdda_do:
     bsr vector_hold
 /* AU_TRACK の頭から再生を始める。 */
 cdda_play:
+    clr.b AU_KEEP
     bsr track_entry
     move.l (%a0),%d1
     lsr.l #8,%d1
@@ -1830,14 +1917,20 @@ cdda_play:
     tst.b AU_STATE
     beq 9f
     bsr vector_release              /* 鳴り始める前に止めた時も、必ず戻す。D0 を壊す */
-    clr.b AU_STATE
+    cmpi.b #2,AU_STATE              /* 鳴っている途中で止めた時だけ、残り時間を覚えておく。鳴り始める前なら、まだ入っていない */
+    bne 5f
+    move.b #1,AU_KEEP
+5:  clr.b AU_STATE
     moveq #6,%d0                    /* 命令 6：一時停止 */
     moveq #0,%d1
     bsr cd_send
     move.b #1,CD_IRQ
     move.b #1,AU_READY
 9:  rts
-4:  moveq #7,%d0                    /* 命令 7：再開 */
+4:  cmpi.b #2,AU_STATE              /* 鳴っている間に「再開」が来た時も、残り時間はそのまま */
+    bne 6f
+    move.b #1,AU_KEEP
+6:  moveq #7,%d0                    /* 命令 7：再開 */
     moveq #0,%d1
 3:  bsr cd_send
     move.b #1,AU_STATE
@@ -1858,6 +1951,8 @@ vector_hold:
     bmi 9f
     tst.l AU_VEC
     bne 9f                          /* もう止めている */
+    cmpi.l #0xc00438,0x68           /* BIOS のベクターになっている（ゲームへ渡す前の待ち時間など）なら、止める物が無い。 */
+    beq 9f                          /* ここで預かると、後で戻す時に、ゲームのベクターを BIOS の番地で上書きしてしまう */
     move.l 0x68,AU_VEC
     move.l #0xc00438,0x68
 9:  rts
@@ -1939,6 +2034,8 @@ cdda_tick:
     move.b #2,AU_STATE
     move.b #1,AU_READY
     bsr vector_release
+    tst.b AU_KEEP                   /* 再開の時は、止めた時の残りから数え続ける。入れ直すと、曲の終わりを過ぎて次の曲へ進む */
+    bne 9f
     bsr track_length
     bra 9f
 5:  tst.w AU_LEFT
@@ -1946,9 +2043,12 @@ cdda_tick:
     subq.w #1,AU_LEFT
     bra 8f
 6:  btst #0,AU_CMD
-    beq cdda_play                 /* くり返し：頭から始め直す */
+    beq 7f
     moveq #2,%d1
     bra cdda_do                   /* 1 回だけ：止める */
+7:  bsr cdda_play                 /* くり返し：頭から始め直す。本物は、くり返しの間は AU_READY を 1 のままにする。 */
+    move.b #1,AU_READY            /* 0 にすると、その 2〜3 フレームに押されたスタートを受け付けない */
+    rts
 8:  tst.b CD_PEND
     bne 9f
     move.b #0,CD_IRQ                /* 通信する事が無い間は、割り込みでゲームを遅くしない */

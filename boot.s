@@ -20,13 +20,17 @@
     .equ MODE,0x10fdaf
     .equ STAT,0x10fdac
     .equ FRAME,0x10fe88
-    .equ V_CREDIT,0x10fb01
-    .equ COIN_LAST,0x10fb02
-    .equ OLD_CREDIT,0x10fb03
+    .equ V_CREDIT,0x10fb01          /* 1P のクレジット（0〜99。本物と同じく、10進数の1桁を4ビットで表すBCD） */
+    .equ V_CREDIT2,0x10fb07         /* 2P のクレジット（同じ形）。米国の設定なので、1P と 2P で別に数える */
+    .equ COIN_LAST,0x10fb02         /* 前のフレームの $320001 の下位 3 ビット（0＝入っている） */
     .equ FLAGS,0x10fdb4
-    .equ BK_BLOCK,0x10fb06          /* 今のゲームが使うバックアップRAMのブロック番号（0〜7） */
+    .equ BK_BLOCK,0x10fb0a          /* 今のゲームが使うバックアップRAMのブロック番号（0〜7）。2バイト使うので、$10FB0Bには何も置かない */
     .equ DEMO_END,0x10fb04          /* 1＝デモ終了をゲームへ知らせるのを待っている */
     .equ START_SKIP,0x10fb05        /* 開始を認められた後、問い合わせを休む残りフレーム数 */
+    .equ COIN_CALLS,0x10fb08        /* ゲームのコイン音の処理（COIN_SOUND）を、あと何回呼ぶか */
+    .equ DIPSW,0x300001             /* 読むと、基板のディップスイッチ（0＝入）。書くと監視タイマーの更新（WD と同じ番地） */
+    .equ PORT_OUT,0x380001          /* コントローラー端子の出力。値で、麻雀パネルの列や、パドルと十字キーのどちらを読むかを選ぶ */
+    .equ PAD_MAHJONG,3              /* コントローラーの種別：麻雀パネル */
     .equ DEC1,0x10fdb0
     .long STACK, 0xc00402
     .rept 23
@@ -147,7 +151,7 @@ user_valid:
     bsr.w calendar
     bsr.w load_soft_dips
     move.b 0x320001,%d0
-    andi.b #1,%d0
+    andi.b #7,%d0
     move.b %d0,COIN_LAST
     bsr.w mirror_credit
     bsr.w sound_prepare
@@ -187,13 +191,17 @@ return_go:
                                残っているとスタートを受け付けない */
     move.b #2,STATE
     move.b #2,REQ
-    tst.b V_CREDIT
+    move.b V_CREDIT,%d0
+    or.b V_CREDIT2,%d0
     beq.s 1f
     move.b #3,REQ
     move.w #0x303b,0x10fdda /* 開始画面の残り時間：30秒（BCD）と、1秒の中のフレーム数59 */
 1:  clr.b DEMO_END
     move.b #1,MODE
-    move.b #0x80,0x10fd80
+    /* $10FD80のビット7は、垂直帰線をゲームが受け持つ時に1。本物は、要求2と3を渡す時に$10FD80を$82、$10FD81を2にする
+       （動きを記録した値。下位の2は、デモと開始画面の段階を表すと見られる）。
+       kf10thepは、片方だけを直しても題名の絵が変わらず、両方を本物に合わせると同じ絵になった。 */
+    move.w #0x8202,0x10fd80
     bra.w enter_user        /* 割り込みは止めたまま渡す。許可する時機はゲームが決める */
 
 /* ゲームのUSER入口へ進む。D0はREQの値、ほかのデータレジスターは0にする。
@@ -367,13 +375,23 @@ backup_area:
     bls.s 1f
 2:  moveq #0,%d1
 1:  rts
-/* バックアップRAMから、ゲームの設定と保存領域を戻す。 */
+/* バックアップRAMから、ゲームの設定と保存領域を戻す。
+   設定が全部0なら、戻さずに、カートリッジから読んだ初期値を書き直す。v1.1までの版は、設定を$200より前に置いている
+   ゲーム（lresort・samsho4kなど）で全部0を保存していたので、そのままでは、BIOSを新しくしても残機などが0になる。 */
 backup_load:
     bsr.w bk_dips
     lea 0x10fd84,%a0
-    moveq #3,%d1
-1:  move.l (%a1)+,(%a0)+
-    dbra %d1,1b
+    move.l (%a1),%d0
+    or.l 4(%a1),%d0
+    or.l 8(%a1),%d0
+    or.l 12(%a1),%d0
+    bne.s 1f
+    exg %a0,%a1             /* 書く向きを逆にする */
+    move.b #0,0x3a001d
+1:  moveq #3,%d1
+2:  move.l (%a1)+,(%a0)+
+    dbra %d1,2b
+    move.b #0,0x3a000d
     bsr.s backup_area
     bsr.w bk_data
     bra.s 3f
@@ -385,7 +403,7 @@ backup_load:
 /* ゲームの保存領域をバックアップRAMへ書く。 */
 backup_save:
     move.b #0,0x3a001d
-    bsr.s backup_area
+    bsr.w backup_area
     bsr.w bk_data
     bra.s 3f
 2:  move.b (%a0)+,(%a1)+
@@ -428,22 +446,43 @@ bios_irq2:
 bios_irq3:
     move.w #1,IRQACK
     rte
-/* 割り込みやゲームから呼ばれる。コントローラーと開始ボタンを読み、押した瞬間と保持状態を作業RAMへ記録する。レジスターは戻す。 */
+/* 割り込みやゲームから呼ばれる。コントローラーと開始ボタンを読み、押した瞬間と保持状態を作業RAMへ記録する。レジスターは戻す。
+   読む前に、端子の出力PORT_OUTで読む物を選ぶ（値と順番は、本物の動きを記録して調べた）：
+   $1B＝ふつうの十字キーとボタン。パドル付きの筐体（popbounc）では、ビット0が1の時に十字キーとボタン、0の時にパドルが読める。
+   $09・$12・$24＝麻雀パネルの A〜G・H〜N・ポン／チー／カン／ロン／リーチ の列。
+   最後に0へ戻す。popbouncは、戻した後にゲームが自分でパドルを読む。 */
 sys_io:
     movem.l %d0-%d7/%a0-%a6,-(%sp)
-    lea 0x10fd94,%a0
+    lea PORT_OUT,%a2
+    move.b #0x1b,(%a2)
+    move.b 0x380000,%d6
     move.b 0x300000,%d0
+    move.b 0x340000,%d7
+    lea 0x10fd94,%a0
+    cmpi.b #PAD_MAHJONG,(%a0)
+    beq.s 1f
     bsr.w capture_pad
-    lea 0x10fd9a,%a0
-    move.b 0x340000,%d0
+    move.l (%a0),0x10fee8   /* 同じ内容の写し（公開資料の新しい形式の入力） */
+    move.w 4(%a0),0x10feec
+    bra.s 2f
+1:  bsr.w capture_mahjong
+2:  lea 0x10fd9a,%a0
+    move.b %d7,%d0
     bsr.w capture_pad
-    move.b 0x380000,%d0
-    not.b %d0
-    andi.b #5,%d0
-    move.b STAT,%d1
-    move.b %d0,STAT
+    move.l (%a0),0x10feee
+    move.w 4(%a0),0x10fef2
+    move.b #0,(%a2)
+    /* 開始とセレクト。ビット0・1＝1P、2・3＝2P。STATには開始だけを、写しの$10FEDCには両方を入れる。 */
+    not.b %d6
+    andi.b #15,%d6
+    move.b 0x10fedc,%d1
+    move.b %d6,0x10fedc
     not.b %d1
-    and.b %d0,%d1
+    and.b %d6,%d1
+    move.b %d1,0x10fedd
+    andi.b #5,%d6
+    move.b %d6,STAT
+    andi.b #5,%d1
     move.b %d1,STAT+1
     addq.l #1,FRAME
     move.b #0,WD
@@ -454,31 +493,61 @@ sys_io:
     movem.l (%sp)+,%d0-%d7/%a0-%a6
     rts
 
-/* 入力を読んだ後に呼ばれる。コインの変化とP1開始を見て、必要ならクレジットを更新し、ゲームに開始を問い合わせる。 */
+/* 入力を読んだ後に毎フレーム呼ばれる。コインの変化と、1P・2Pのスタートを見て、必要ならクレジットを更新し、
+   ゲームに開始を問い合わせる。レジスターは呼び出し元が保存する。 */
 coin_and_start:
+    /* $320001のビット0＝コイン1、1＝コイン2、2＝サービスコイン（どれも0の時に入っている）。
+       前のフレームは1、今は0になったビットだけを、新しく入ったコインとして数える。
+       本物の米国の設定と同じく、コイン1は1P、コイン2は2P、サービスコインは両方のクレジットを1増やす。 */
     move.b 0x320001,%d0
-    andi.b #1,%d0
+    andi.b #7,%d0
     move.b COIN_LAST,%d2
     move.b %d0,COIN_LAST
-    tst.b %d0
-    bne.s start_check
-    tst.b %d2
+    not.b %d0
+    and.b %d0,%d2
     beq.s start_check
-    cmpi.b #9,V_CREDIT
-    bhs.s start_check
-    addq.b #1,V_CREDIT
-    bsr.w mirror_credit
+    lea V_CREDIT,%a0
+    btst #0,%d2             /* コイン1 */
+    beq.s 1f
+    bsr.w credit_up
+1:  btst #2,%d2             /* サービスコイン。コイン1と同じフレームに入れば、本物と同じく両方を数える */
+    beq.s 2f
+    bsr.w credit_up
+    lea V_CREDIT2,%a0
+    bsr.w credit_up
+2:  lea V_CREDIT2,%a0
+    btst #1,%d2             /* コイン2 */
+    beq.s 3f
+    bsr.w credit_up
+3:  bsr.w mirror_credit
+    addq.b #1,COIN_CALLS    /* 同じフレームに何枚入っても、音は1回 */
     cmpi.b #2,REQ
     bne.s start_check
     cmpi.b #2,MODE          /* プレイ中のコインはデモ終了の扱いにしない */
     beq.s start_check
+    /* 本物は、デモの途中でコインが入ると$10FD81を一時的に6にし、ゲームから戻った後に2へ戻す。
+       この値を使うゲームは見つかっていないので、6は書かない。 */
     move.b #1,DEMO_END
 start_check:
     /* $10FD80のビット7が0の間は、ゲームが初期化などのために割り込みをBIOSに任せている。
        この間にゲームの処理を呼ぶと、準備の出来ていない変数を使ってしまうので、待つ。 */
     btst #7,0x10fd80
     beq.w end_keys
-    tst.b DEMO_END
+    /* コインが入ったフレームの数だけ、1フレームに1回ずつ、ゲームのCOIN_SOUND（$134）を呼ぶ。
+       $10FD81が2以上（ゲームに要求2か3を渡した後）で、開始を認めた直後でない時だけ。
+       続けてDEMO_ENDやPLAYER_STARTを呼ぶ事があるので、アドレスレジスターは戻しておく。 */
+    tst.b COIN_CALLS
+    beq.s 1f
+    tst.b START_SKIP
+    bne.s 1f
+    cmpi.b #2,0x10fd81
+    blo.s 1f
+    subq.b #1,COIN_CALLS
+    movem.l %a0-%a6,-(%sp)
+    bsr.w clear_data_regs
+    jsr 0x134
+    movem.l (%sp)+,%a0-%a6
+1:  tst.b DEMO_END
     beq.s 1f
     clr.b DEMO_END
     cmpi.b #2,MODE          /* 待っている間にプレイが始まった時は知らせない */
@@ -508,88 +577,192 @@ start_check:
     sbcd %d1,%d0
     move.b %d0,0x10fdda
     bne.s start_button
-force_start:
-    tst.b V_CREDIT
-    beq.w end_keys
-    tst.b 0x10fdb6
+force_start:                /* 時間切れ：クレジットのある人で始める。両方にあれば1P */
+    moveq #5,%d0            /* このフレームでスタートが押されていれば、押した人を先にする（本物と同じ）。 */
+    and.b STAT+1,%d0        /* ゲームが2Pだけの開始を断る時に、1Pのスタートまで効かなくなるのを防ぐ */
+    bne.s start_button
+    tst.w 0x10fdb6
     bne.w end_keys
-    bra.s request_start
-start_button:
-    btst #0,STAT+1
-    beq.w end_keys
+    moveq #1,%d1
     tst.b V_CREDIT
+    bne.s request_start
+    moveq #2,%d1
+    bra.s request_start     /* 2Pのクレジットも0なら、request_startが$10FDB4を0にするだけで終わる（フリープレイの時は2Pで問い合わせる） */
+start_button:
+    /* STAT+1は新しく押されたボタン。ビット0＝1Pのスタート、2＝2Pのスタート。
+       D1に、ビット0＝1P、ビット1＝2Pの形（$10FDB4と同じ）で集める。 */
+    moveq #1,%d1
+    and.b STAT+1,%d1
+    btst #2,STAT+1
+    beq.s 1f
+    addq.b #2,%d1
+1:  tst.b %d1
     beq.w end_keys
     cmpi.b #2,MODE
     bne.s start_from_title
-    cmpi.b #2,0x10fdb6     /* 公開仕様のPLAYER_MODE=2はコンティニュー中 */
-    bne.w end_keys
+    /* プレイ中：もうプレイしている人（PLAYER_MODE＝1）のスタートは、ゲームの一時停止などに使われるので問い合わせない。
+       それ以外（0＝未参加、2＝コンティニュー待ち、3＝ゲームオーバー）は、参加してよいかをゲームが決める。 */
+    cmpi.b #1,0x10fdb6
+    bne.s 1f
+    bclr #0,%d1
+1:  cmpi.b #1,0x10fdb7
+    bne.s request_start
+    bclr #1,%d1
     bra.s request_start
 start_from_title:
     cmpi.b #3,REQ
+    beq.s 1f
+    btst #6,DIPSW           /* フリープレイの時は、クレジットが無くて開始画面へ進まないので、デモの途中でも始められる */
     bne.w end_keys
-    tst.b 0x10fdb6
+    cmpi.b #1,MODE
     bne.w end_keys
+1:  tst.w 0x10fdb6          /* どちらかのPLAYER_MODEが0以外なら、開始を受け付けない */
+    bne.w end_keys
+/* D1の人（ビット0＝1P、1＝2P）が始めてよいかをゲームに問い合わせ、認められた人のクレジットを1ずつ引く。
+   クレジットの無い人は、問い合わせる前に外す。フリープレイの時は、クレジットを見ないし、引かない。
+   本物と同じく、ゲームがCREDIT_DOWNを呼んだかは見ないで、認められた後に引く。 */
 request_start:
-    move.b V_CREDIT,OLD_CREDIT
-    move.b #1,DEC1
-    move.b #1,FLAGS
+    btst #6,DIPSW
+    beq.s 2f
+    tst.b V_CREDIT
+    bne.s 1f
+    bclr #0,%d1
+1:  tst.b V_CREDIT2
+    bne.s 2f
+    bclr #1,%d1
+2:  move.b %d1,FLAGS
+    beq.w end_keys
     bsr.w clear_data_regs   /* flipshotは、D0の上位が0でないと開始を受け付けない */
-    jsr 0x128               /* コンティニューの承認をゲームに問い合わせる */
-    btst #0,FLAGS
-    beq.s end_keys
+    jsr ask_game            /* ゲームのPLAYER_START。認めない人のビットを、ゲームが$10FDB4から消す */
+    moveq #3,%d1
+    and.b FLAGS,%d1
+    beq.w end_keys
     move.b #1,START_SKIP
+    move.b #3,0x10fd81      /* 本物も、ゲームが開始を認めた後に3を書く（プレイ中の段階と見られる） */
     clr.w 0x10fdda          /* 開始を認めたら残り時間を0にする。sdodgebなどは、0になるのを待って始める */
-    move.b OLD_CREDIT,%d0
-    cmp.b V_CREDIT,%d0
-    bne.s end_keys          /* ゲームが先に消費した場合は二重に引かない */
-    bsr.w credit_down
+    btst #6,DIPSW
+    beq.w end_keys
+    moveq #1,%d0
+    btst #0,%d1
+    beq.s 3f
+    lea V_CREDIT,%a0
+    bsr.w credit_use        /* 問い合わせの中でゲームが使い切っていたら、0のまま */
+3:  btst #1,%d1
+    beq.s 4f
+    lea V_CREDIT2,%a0
+    bsr.w credit_use
+4:  bsr.w mirror_credit
 end_keys:
     rts
 
-/* クレジット変更時に呼ばれる。バックアップRAMの1バイトだけを更新し、書き込み禁止へ戻す。 */
+/* A0の場所のクレジットを1増やす。上限は99。coin_and_startから呼ぶ。D0・D3を壊す。 */
+credit_up:
+    cmpi.b #0x99,(%a0)
+    beq.s 1f
+    move.b (%a0),%d0
+    moveq #1,%d3
+    andi.b #0xef,%ccr       /* ABCDは前の桁上がりも足すので、先に消す */
+    abcd %d3,%d0
+    move.b %d0,(%a0)
+1:  rts
+/* A0の場所のクレジットから、D0（BCD）を引く。足りない時は何もしない。D3を壊す。 */
+credit_use:
+    move.b (%a0),%d3
+    cmp.b %d0,%d3
+    blo.s 1f
+    andi.b #0xef,%ccr
+    sbcd %d0,%d3
+    move.b %d3,(%a0)
+1:  rts
+/* クレジット変更時に呼ばれる。バックアップRAMの2バイトだけを更新し、書き込み禁止へ戻す。 */
 mirror_credit:
-    /* バックアップRAMの0xD00034（P1のクレジット）へ、コインの残りを写す。 */
+    /* バックアップRAMの$D00034（1Pのクレジット）と$D00035（2Pのクレジット）へ、残りを写す。ゲームはここを読んで表示する。 */
     move.b #0,0x3a001d
     move.b V_CREDIT,0xd00034
+    move.b V_CREDIT2,0xd00035
     move.b #0,0x3a000d
     rts
-/* 入力処理から呼ばれる。D0の入力値とA0の記録先を受け取り、前回値・現在値と新規押下を記録する。 */
-capture_pad:
+    .include "capture_pad.s"
+/* 麻雀パネルを読む。sys_ioから、A0＝1Pの記録（$10FD94）、A2＝PORT_OUTで呼ばれる。D0〜D2・A0・A1を壊す。
+   記録の形（本物と同じ）：+1＝A〜G、+2＝H〜N、+3＝ポン・チー・カン・ロン・リーチ。押した瞬間は、12番地後ろの同じ並び（$10FDA1〜$10FDA3）。
+   新しい形式の写し（$10FEE8〜）には、十字キーとボタンに置き換えた物を入れる。 */
+capture_mahjong:
+    lea mahjong_columns(%pc),%a1
+    moveq #2,%d2
+1:  addq.l #1,%a0
+    move.b (%a1)+,(%a2)     /* 列を選んでから読む */
+    move.b 0x300000,%d0
     not.b %d0
-    move.b 2(%a0),%d1
-    move.b %d1,1(%a0)
-    move.b %d0,2(%a0)
+    move.b (%a0),%d1
     not.b %d1
     and.b %d0,%d1
-    move.b %d1,3(%a0)
-    move.b %d1,4(%a0)
+    move.b %d0,(%a0)
+    move.b %d1,12(%a0)
+    dbra %d2,1b
+    move.b #1,0x10fee8
+    move.b 0x10fd95,%d0
+    move.b 0x10fd96,%d1
+    bsr.s mahjong_as_pad
+    move.b %d0,0x10fee9
+    move.b %d0,0x10feea
+    move.b 0x10fda1,%d0
+    move.b 0x10fda2,%d1
+    bsr.s mahjong_as_pad
+    move.b %d0,0x10feeb
+    move.b %d0,0x10feec
     rts
-/* 起動時とゲームから呼ばれる。P1/P2のコントローラー種別を標準の1にする。 */
+/* D0＝A〜G、D1＝H〜N を、十字キーとボタンの形にしてD0に返す：A〜Dをボタン A〜D（ビット4〜7）、E〜Hを上下左右（ビット0〜3）へ。 */
+mahjong_as_pad:
+    andi.b #0x7f,%d0
+    lsl.b #7,%d1            /* H（D1のビット0）を、Gの次のビット7へ */
+    or.b %d1,%d0
+    rol.b #4,%d0
+    rts
+mahjong_columns:
+    .byte 0x09,0x12,0x24
+    .even
+/* 起動時とゲームから呼ばれる。コントローラーの種別を決める。
+   ディップスイッチ3（ビット2）が入なら、1Pは麻雀パネル。それ以外は0（本物の業務用は、ふつうの十字キーとボタンでも0を入れる）。 */
 controller_setup:
-    move.b #1,0x10fd94
-    move.b #1,0x10fd9a
-    rts
-/* ゲームが消費できるクレジットを確認する時に呼ばれる。不足なら要求を0にする。P2の消費は未対応。 */
+    clr.b 0x10fd94
+    clr.b 0x10fd9a
+    btst #2,DIPSW
+    bne.s 1f
+    move.b #PAD_MAHJONG,0x10fd94
+1:  rts
+/* ゲームが、クレジットが足りるかを確認する時に呼ぶ（CREDIT_CHECK）。$10FDB0＝1P、$10FDB1＝2P の使いたい数（BCD）。
+   足りない人の数を0にして返す。フリープレイの時は、そのまま返す。3P・4P（$10FDB2・B3）は無いので0にする。 */
 credit_check:
-    move.l %d0,-(%sp)
+    movem.l %d0/%a0,-(%sp)
+    btst #6,DIPSW
+    beq.s 2f
+    lea DEC1,%a0
     move.b V_CREDIT,%d0
-    cmp.b DEC1,%d0
+    cmp.b (%a0),%d0
     bhs.s 1f
-    clr.b DEC1
-1:  clr.b DEC1+1           /* 1人用の試験範囲 */
-    move.l (%sp)+,%d0
+    clr.b (%a0)
+1:  move.b V_CREDIT2,%d0
+    cmp.b 1(%a0),%d0
+    bhs.s 2f
+    clr.b 1(%a0)
+2:  clr.w DEC1+2
+    movem.l (%sp)+,%d0/%a0
     rts
-/* 開始が承認された時などに呼ばれる。足りる時にP1分だけ引き、消費要求を消す。 */
+/* ゲームが、クレジットを使う時に呼ぶ（CREDIT_DOWN）。$10FDB0・B1 の数（BCD）を、足りる人からだけ引き、数を0に戻す。
+   フリープレイの時は引かない。 */
 credit_down:
-    move.l %d0,-(%sp)
+    movem.l %d0/%d3/%a0,-(%sp)
+    btst #6,DIPSW
+    beq.s 1f
     move.b DEC1,%d0
-    cmp.b V_CREDIT,%d0
-    bhi.s 1f
-    sub.b %d0,V_CREDIT
+    lea V_CREDIT,%a0
+    bsr.w credit_use
+    move.b DEC1+1,%d0
+    lea V_CREDIT2,%a0
+    bsr.w credit_use
     bsr.w mirror_credit
-1:  clr.b DEC1
-    clr.b DEC1+1
-    move.l (%sp)+,%d0
+1:  clr.w DEC1
+    movem.l (%sp)+,%d0/%d3/%a0
 /* 未実装または処理不要の入口。状態を変えずに戻る。 */
 nothing:
     rts
@@ -636,21 +809,16 @@ dip_copy:
 1:  move.b (%a0)+,(%a1)+
     dbra %d0,1b
     moveq #9,%d0
-2:  moveq #0,%d1
-    move.b (%a0)+,%d1
-    move.b %d1,%d2
-    andi.b #15,%d2
+2:  move.b (%a0)+,%d1       /* 上位4ビット＝初期値、下位4ビット＝選べる数。初期値だけを、確かめずにそのまま入れる（本物と同じ） */
     lsr.b #4,%d1
-    cmp.b %d2,%d1
-    blo.s 3f
-    moveq #0,%d1
-3:  move.b %d1,(%a1)+
+    move.b %d1,(%a1)+
     dbra %d0,2b
 dip_done:
     rts
-/* 設定読み込みから呼ばれる。D0の先頭番地から32バイトが許可範囲ならC=0、範囲外ならC=1を返す。 */
+/* 設定読み込みから呼ばれる。D0の先頭番地から32バイトが許可範囲ならC=0、範囲外ならC=1を返す。
+   下限の$122は、設定の番地が3つ並ぶ欄（$116〜$121）のすぐ後ろ。lresort・samsho4kなどは、$200より前に設定を置いている。 */
 validate_dip_ptr:
-    cmpi.l #0x200,%d0
+    cmpi.l #0x122,%d0
     blo.s 4f
     cmpi.l #0xfffe0,%d0
     bls.s 5f
@@ -679,5 +847,13 @@ calendar:
     .endr
     .org 0x4300,0xff
     .include "mess_out.s"           /* MESS_OUT（CD 版と共有） */
+
+    .org 0x11000,0xff
+/* ゲームのPLAYER_STARTを呼ぶだけの処理。request_startから呼ぶ。壊すレジスターはゲームしだい。
+   2020bb・2020bbaは、スタックに積まれた戻り先が$C11000〜$C11FFF（本物のBIOSの中で、ここを呼ぶ処理がある範囲）に
+   無いと、開始の承認を取り消す（ゲームは始まるが、クレジットが減らない）。そのため、この番地に置く。 */
+ask_game:
+    jsr 0x128
+    rts
 
     .org 0x20000,0xff

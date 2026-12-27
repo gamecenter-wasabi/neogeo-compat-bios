@@ -3,7 +3,8 @@
 役割：MAME 以外のエミュレーターでも動くかを、全部のゲームで確認する。1 本ずつの起動は run_libretro.py が行う。
 使い方（README.md のあるフォルダから。numpy と Pillow が要る）：
   python tools/regress_libretro.py run 種類 名前 [ゲーム …] … 起動して画面を保存する。種類は cd・mvs・aes・aesj（日本版）と、
-                                                                 何も押さずにデモを見る cdd・mvsd・aesd
+                                                                 何も押さずにデモを見る cdd・mvsd・aesd、
+                                                                 約 8 分動かして、途中で止まらないかを見る cdl
   python tools/regress_libretro.py cmp 本物の名前 自作の名前  … 画面を比べ、表（TSV）を書く（regress_aes.py の cmp と同じ処理）
 
 場所は、設定（local_settings.py）の emu_tmp のフォルダで決まる。
@@ -38,6 +39,8 @@ KINDS = {
     "aesj": ("fbneo", 3000, "1500:Start,1620:Start,1740:Start", 1800, ["fbneo-neogeo-mode=AES_JAP"]),
     # 何も押さない。デモからタイトルへ戻る所までを見る（kof2k4se は、ボタンを押すテストでは、デモの前の再起動に気付けなかった）
     "cdd": ("neocd", 7200, "", 0, []),
+    # 長く遊んだ時だけ止まる不具合を見つける（KOF '98 などは、読み込みの判定に 8 回続けて落ちると止まるので、短いテストでは気付けなかった）
+    "cdl": ("neocd", 30000, "3000:Start,3300:Start,3600:Start,9000:Start,15000:Start,21000:Start", 3700, []),
     "mvsd": ("fbneo", 4800, "", 0, ["fbneo-neogeo-mode=MVS_EUR"]),
     "aesd": ("fbneo", 4800, "", 0, ["fbneo-neogeo-mode=AES_EUR"]),
 }
@@ -58,7 +61,8 @@ def run_one(kind, name, game, path):
     out.mkdir(parents=True)
     cmd = [sys.executable, str(HERE / "run_libretro.py"), str(ROOT / "cores" / f"{core}_libretro.dll"),
            str(ROOT / "sys" / name.split("_")[0]), str(path), str(frames), str(out / "snap"),
-           "--every", str(EVERY), "--keys", keys, "--mash", str(mash)]
+           "--every", str(1000 if kind == "cdl" else EVERY),   # 長い物は、書く量を減らすため約 17 秒ごと
+           "--keys", keys, "--mash", str(mash)]
     for item in options + (["fbneo-allow-patched-romsets=enabled"] if core == "fbneo" else []):
         cmd += ["--set", item]
     with open(out / "log.txt", "wb") as log:

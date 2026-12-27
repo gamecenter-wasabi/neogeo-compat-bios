@@ -10,9 +10,9 @@
 ## ダウンロード
 | 機種 | ページ | ZIP |
 |---|---|---|
-| ネオジオ CD | [ネオジオ CD 版 v1.1](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/cd-v1.1) | `neocdz.zip` |
-| MVS（業務用） | [MVS 版 v1.1](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/mvs-v1.1) | `neogeo.zip` |
-| AES（家庭用） | [AES 版 v1.0](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/aes-v1.0) | `aes.zip` |
+| ネオジオ CD | [ネオジオ CD 版 v1.2](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/cd-v1.2) | `neocdz.zip` |
+| MVS（業務用） | [MVS 版 v1.2](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/mvs-v1.2) | `neogeo.zip` |
+| AES（家庭用） | [AES 版 v1.1](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/aes-v1.1) | `aes.zip` |
 
 使う機種の物だけで動きます（`aes.zip` は MAME 用です。FBNeo など、下の表のコアで AES のゲームを動かす時は、`neogeo.zip` を使います）。同じページに並ぶ「Source code」は、自分で組み立てる人向けで、組み立て済みの BIOS は入っていません。
 
@@ -64,10 +64,12 @@ MAME では、`neocd.bin`・`sp-s2.sp1`・`sm1.sm1`・`sfix.sfix`・`neo-epo.bin
 - ディスクからの読み込み、CD の音楽の再生、本体に内蔵のバックアップ RAM への保存と復帰。一度も使っていないバックアップ RAM は、確認の画面を出さずに初期化する（使っているデータは消さない）。
 - 起動の画面（炎の尾を引いて飛ぶ CD）と音、読み込み中の画面（左右に走るロボット）は自作。ゲーム専用の読み込み中の画面がディスクにあれば、それを表示する。
 - ディスクが無い時・読めない時は、画面に案内を出す。
+- ゲーム中に A・B・C を押したままセレクトを押すと、タイトルへ戻る。スタートを押すと、ディスクの読み込みからやり直す（本物は CD プレーヤーの画面へ戻る）。
+- エミュレーターでは市販の CD かどうかを見分けられないので、いつも市販の CD と判定する。
 - 無い物：音楽 CD の再生画面、保存データの管理画面。
 
 **MVS**
-- 起動、クレジット、ソフトディップ、バックアップ RAM への保存と復帰。
+- 起動、クレジット、フリープレイ、ソフトディップ、麻雀パネル、パドル、バックアップ RAM への保存と復帰。
 - 無い物：起動の画面（すぐにゲームが始まる）、メモリーカード、時計、筐体の設定の画面、複数のカートリッジの切り替え。
 - バックアップ RAM に残せるのは 8 作品分。9 作品目からは、最後の 1 作品分を入れ替えて使う。
 
@@ -78,7 +80,7 @@ MAME では、`neocd.bin`・`sp-s2.sp1`・`sm1.sm1`・`sfix.sfix`・`neo-epo.bin
 
 ## 注意
 - エミュレーター用です。
-- MAME 0.276 で、ネオジオ CD は 73 本、MVS は 278 セット、AES は 229 本の起動を確認しました（MVS の 1 セットを除き、自動の操作で確認）。NeoCD ではネオジオ CD の 73 本、FBNeo では MVS と AES の 267 本ずつも確認しました。確認したのは起動と序盤で、最後まで遊べるかは確認していません。くわしくは `互換性.md` にあります。
+- MAME 0.276 で、ネオジオ CD は 73 本、MVS は 278 セット、AES は 229 本の起動を確認しました（MVS の 1 セットを除き、自動の操作で確認）。NeoCD ではネオジオ CD の 73 本、FBNeo では MVS と AES の 267 本ずつも確認しました。確認したのは起動と序盤です。最後まで遊べる事を確認したのは、MVS と AES の `kof98` だけです。くわしくは `互換性.md` にあります。
 - 大事な保存データは、先にコピーを取ってください。
 - ゲームと本物の BIOS は入っていません。
 - SNK の公式の製品ではありません。
@@ -113,6 +115,9 @@ python3 tests/check_build.py out
 - ネオジオ CD 版 v1.1：NeoCD と FBNeo で起動しない問題を直した（v1.0 は MAME でしか動かない）。ディスクを読み始める時と読み終わる時に、ゲームの割り込みの処理が途中で動く事がある問題も直した。
 - MVS 版 v1.1：FBNeo・FB Alpha・FB Alpha 2012・FB Alpha 2012 Neo Geo・MAME 2003-Plus でも使えるように、ZIP にファイルを足した。FBNeo で再起動を繰り返す（kf2k3bla・kf2k3pl）、操作しないでいるとデモの前に再起動を繰り返す（kof2k4se）、前の場面の絵が残る（matrim・matrimbl）、スタートできない（zedblade）不具合を直した。
 - AES 版 v1.0：追加した。
+- ネオジオ CD 版 v1.2：しばらく遊ぶと「DISK I/O ERROR」やコピーの警告で止まる不具合（KOF '95・'97・'98、月華の剣士、餓狼伝説 3、RB2、ロボアーミーで確認）を直した。CD の音楽を一時停止して再開すると、曲の終わりを過ぎて次の曲まで鳴る事がある不具合と、戦国伝承のデモの順番も直した。A・B・C を押したままのスタートとセレクトを使えるようにした。
+- MVS 版 v1.2：次の不具合を直した。2P のスタート・コイン 2・サービスコインが効かない。麻雀パネル（bakatono・janshin・minasan）とパドル（popbounc）が効かない。一部のゲームで、残機などの設定の初期値が全部 0 になる（lresort・samsho4k など 7 本）。コインを入れた時の音が鳴らない。フリープレイの設定が効かない。クレジットが 9 までしか増えない。ボタンを押し続けた時の自動連射が働かない。kf10thep の題名の絵が違う。
+- AES 版 v1.1：一部のゲームで、設定の初期値が全部 0 になる不具合を直した。
 
 ## English
 A compatible BIOS (68000 and Z80 assembly) for running Neo Geo CD, MVS (arcade) and AES (home cartridge) games in emulators.
@@ -120,7 +125,7 @@ A compatible BIOS (68000 and Z80 assembly) for running Neo Geo CD, MVS (arcade) 
 The behavior of the original BIOS was analyzed and new code was written. No code, font, sound, logo or graphics data was copied from the original BIOS, and no code from NeopenBIOS, OpenNCD or Universe BIOS is included. For compatibility with games, the calling conventions, addresses and table values follow the original, so some values are identical. See `似ている処理.md` (in Japanese). Generative AI was used to create the code, graphics, sound and documents.
 
 **How to use with MAME (tested with 0.276; 1 CD, 10 MVS and 19 AES games also tested with 0.289)**
-1. Download the ZIP for your system: [Neo Geo CD v1.1](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/cd-v1.1), [MVS v1.1](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/mvs-v1.1) or [AES v1.0](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/aes-v1.0). ("Source code" does not contain the built BIOS.)
+1. Download the ZIP for your system: [Neo Geo CD v1.2](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/cd-v1.2), [MVS v1.2](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/mvs-v1.2) or [AES v1.1](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/aes-v1.1). ("Source code" does not contain the built BIOS.)
 2. If your MAME `roms` folder already has `neocdz.zip`, `neogeo.zip` or `aes.zip` (or a folder with that name), move it somewhere else first. Then put the downloaded ZIP in `roms` without extracting it.
 3. Neo Geo CD: run `mame neocdz -cdrom "disc.chd"`. (`neocdz` is the CDZ model.)
 4. MVS: put your game ZIP files in `roms` and run, for example, `mame kof98`. If you have selected another BIOS before, add `-bios euro`. Always add it for `minasan`, `bakatono` and `janshin`. For `kizuna4p`, extract `sp-s2.sp1` from `neogeo.zip`, rename it to `japan-j3.bin`, put it in `roms/neogeo`, and run `mame kizuna4p -bios japan`.
@@ -140,7 +145,7 @@ The ZIP files also contain our own versions of the other system ROMs (`000-lo.lo
 **Notes**
 - For emulators only.
 - In MAME 0.276, startup was confirmed for 73 Neo Geo CD discs, 278 MVS sets and 229 AES games (all but one MVS set with scripted input). The 73 discs were also tested with NeoCD, and 267 games each for MVS and AES with FBNeo. Only startup and early gameplay were checked, so please back up your save data.
-- Saving to the backup RAM works on the CD system and the MVS, and saving to a memory card works on the AES. On the CD system, backup RAM that has never been used is formatted without asking; existing data is not erased. On the AES, a memory card that contains only `$00` or only `$FF` bytes is formatted without asking when the game calls the BIOS card error routine. On the MVS, data for 8 games can be kept, and from the 9th game on, the last slot is replaced.
+- Saving to the backup RAM works on the CD system and the MVS, and saving to a memory card works on the AES. On the CD system, backup RAM that has never been used is formatted without asking; existing data is not erased. During a game, holding A+B+C and pressing Select returns to the title, and holding A+B+C and pressing Start reloads the disc (the original BIOS opens the CD player instead). Emulators cannot tell whether a disc is an original pressing, so this BIOS always treats it as one. On the AES, a memory card that contains only `$00` or only `$FF` bytes is formatted without asking when the game calls the BIOS card error routine. On the MVS, data for 8 games can be kept, and from the 9th game on, the last slot is replaced.
 - Not included: the music CD player and save data manager (CD); startup logo screen, memory card, calendar, cabinet settings and multi-slot switching (MVS); the 5-second warning screen of the Japanese BIOS (AES).
 - No games or original BIOS files are included.
 - This is not an official SNK product.

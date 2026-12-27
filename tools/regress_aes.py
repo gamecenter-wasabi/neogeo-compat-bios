@@ -34,6 +34,22 @@ def games():
     return [g for g in re.findall(r'<software name="([^"]+)"', text) if g in have]
 
 
+def fixed_list():
+    """カートリッジの種類（slot）を補ったソフトの一覧を aes_tmp の hash_fixed に作り、そのフォルダを返す。run が 1 回呼ぶ。
+    MAME 0.276 は、一覧に slot の指定が無いカートリッジの種類を初期化しない。メモリーに残っていた値がたまたま特殊な種類の番号だと、
+    BIOS に関係なく、ゲームが止まる・起動し直す・色が変わる。「rom」（ふつうの ROM）と書けば、必ず正しい種類になる。"""
+    text = Path(place("mame_hash"), "neogeo.xml").read_text(encoding="utf-8")
+    def fix(found):                              # ソフト 1 本分。もともと指定がある物は変えない
+        part = found.group(0)
+        if 'feature name="slot"' in part:
+            return part
+        return re.sub(r'(<part name="cart"[^>]*>)', r'\1<feature name="slot" value="rom"/>', part, count=1)
+    folder = ROOT / "hash_fixed"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "neogeo.xml").write_text(re.sub(r"<software name=.*?</software>", fix, text, flags=re.S), encoding="utf-8", newline="\n")
+    return folder
+
+
 def run_one(name, game):
     """1 本を起動して画面を保存し、(ゲーム, 終わりの番号, 画面の枚数) を返す。run から並列に呼ばれる。"""
     out = ROOT / "r" / name / game
@@ -43,7 +59,7 @@ def run_one(name, game):
     bios = ROOT / "b" / name                     # 中に BIOS がある事は、run が先に調べている
     region = "asia" if (bios / "aes" / "neo-epo.bin").exists() else "japan"
     cmd = [place("mame"), "aes", game, "-bios", region, "-rompath", f"{bios};{place('mvs_roms')}",
-           "-hashpath", place("mame_hash"), "-seconds_to_run", str(SECONDS),
+           "-hashpath", str(ROOT / "hash_fixed"), "-seconds_to_run", str(SECONDS),
            "-autoboot_script", str(HERE / "regress_aes.lua"), "-autoboot_delay", "0",
            "-snapshot_directory", "snap", "-nvram_directory", "nv", "-cfg_directory", "cfg",
            "-video", "none", "-sound", "none", "-noreadconfig", "-nowriteconfig", "-noplugins", "-window",
@@ -65,6 +81,7 @@ def run(name, names):
     have = [f for f in ("neo-epo.bin", "neo-po.bin") if (ROOT / "b" / name / "aes" / f).exists()]
     if len(have) != 1:
         sys.exit(f"{ROOT / 'b' / name / 'aes'} には、neo-epo.bin か neo-po.bin のどちらか 1 つだけを入れてください（今ある物：{have}）")
+    fixed_list()
     with ThreadPoolExecutor(JOBS) as pool:
         rows = list(pool.map(lambda g: run_one(name, g), targets))
     bad = [r for r in rows if r[1] != 0 or r[2] < SHOTS]
