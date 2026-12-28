@@ -1,10 +1,10 @@
 /* ---- セーブデータ ---- */
-/* CD 版の内蔵バックアップ RAM と、AES 版のメモリーカードの処理。形は同じで、大きさだけが違う。
-   cd.s と aes.s が .include で読み込む。使う側が次の値を決めておく：
+/* CD 版の内蔵バックアップ RAM と、AES 版・MVS 版のメモリーカードの処理。形は同じで、大きさだけが違う。
+   cd.s・aes.s・boot.s（MVS 版）が .include で読み込む。使う側が次の値を決めておく：
      CARD・CDIR・CFAT・CFAT2＝見出し・一覧・つながりの表・その控えの番地（1 番地おきに 1 バイト）
      C_BYTES＝全体のバイト数  C_LAST＝最後の区画の番号（一覧の件数−1 と同じ）  C_FIRST＝データに使える最初の区画
      C_FATS＝つながりの表の個数  C_KIND・C_RANGE・C_VER＝見出しに書く種類・番地の範囲の上位・版
-     CARD_LOCK＝書き込みの前に許可が要る物（AES のカード）なら定義する */
+     CARD_LOCK＝書き込みの前に許可が要る物（AES・MVS のカード）なら定義する。以下の注釈の「AES 版」は、MVS 版も同じ */
 /* カードの読み書き。AES のカードはワード（2 バイト）でしか読み書き出来ない（下位の 1 バイトだけが意味を持つ）ので、
    AES 版はワードの命令、CD 版はバイトの命令にする。どちらも、上位のバイトは使わない。
    AES 版だけが、メインメモリーとのやり取りや比べる時に t のレジスターを壊す（決めなければ D4）。 */
@@ -135,7 +135,7 @@ card_unlock:
 card_table:
     .word card_format-card_table,card_search-card_table,card_load-card_table,card_save-card_table
     .word card_delete-card_table,card_title-card_table,card_name_set-card_table,card_name_get-card_table
-card_writes:                        /* 書き込みをする処理 */
+card_writes:                        /* 書き込みをする処理。ほかの処理も、つながりの表の片方が壊れている時だけは、card_check が直して書く */
     .byte 1,0,0,1,1,0,1,0
 card_mark:                          /* 初期化済みの目印 */
     .ascii "NEO-GEO"
@@ -152,7 +152,7 @@ card_marked:
     dbra %d1,1b
     moveq #0,%d0
 2:  rts
-/* CD 版では起動の時、AES 版では card_error が呼ぶ。1 度も使っていない（全部 0 か全部 $FF の）物なら、初期化しておく。
+/* CD 版が、起動の時に呼ぶ（AES 版と MVS 版では使わない。card_ask.s が初期化の命令を呼ぶ）。1 度も使っていない（全部 0 か全部 $FF の）物なら、初期化しておく。
    ほかのデータが入っている時は消さない。 */
 card_boot:
     lea CARD,%a0
@@ -483,7 +483,8 @@ card_name_get:
 1:  addq.l #2,%a0
     moveq #15,%d1
     bra card_text
-/* ゲームが呼ぶ（CARD_ERROR）。カードの失敗の後始末。初期化されていない時は、ここで初期化する。ほかの失敗では何もしない。 */
+/* ゲームが呼ぶ（CARD_ERROR）。カードの失敗の後始末。初期化されていない時は、ここで初期化する。ほかの失敗では何もしない。
+   AES 版と MVS 版では使わず、案内の画面を出す card_ask.s の処理が代わりをする。 */
 card_error:
     cmpi.b #0x81,C_ANS
     bne 1f

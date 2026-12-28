@@ -1,7 +1,17 @@
-/* CD 版の、セーブデータ（内蔵バックアップ RAM）の管理画面。player.s が .include で読み込む。CD プレーヤーの MEMORY ボタンから来る。
-   出来る事：初期化、一覧、削除、使う人の名前の登録。セーブデータの読み書きは、ゲームが使うのと同じ処理（card.s）を呼ぶ。
-   画面は FIX の字だけ。この画面の間も曲は鳴り続けるので、待つ所では必ず mm_wait を呼び、曲の進み方を見る。 */
+/* セーブデータの管理画面。CD 版は内蔵バックアップ RAM（player.s が .include で読み込み、CD プレーヤーの MEMORY ボタンから来る）、
+   AES 版はメモリーカード（aes_memory.s が読み込み、A・B・C・D を押したまま起動すると来る）を扱う。
+   出来る事：初期化、一覧、削除、使う人の名前の登録。AES 版は、ほかのカードへのコピーも。
+   セーブデータの読み書きは、ゲームが使うのと同じ処理（card.s）を呼ぶ。画面は FIX の字だけ。
+   CD 版では、この画面の間も曲は鳴り続けるので、待つ所では必ず mm_wait を呼び、曲の進み方を見る。
+   使う側が決めておく物：PL_VARS（作業用のメモリーの先頭）、PF_ICON（赤い三角のタイル）、FIXAT、pl_text。 */
 
+    .ifdef CARD_LOCK                /* AES 版：字は縦 16 点で、上半分と下半分（タイルの番号が $100 違う）に分かれている */
+    .equ MM_ITEMS,6                 /* メニューの項目の数 */
+    .equ MM_BLANK,0x120             /* 印を消す時の空白 */
+    .else
+    .equ MM_ITEMS,5
+    .equ MM_BLANK,0xff
+    .endif
     .equ MM_NAME,PL_VARS+0x340      /* 使う人の名前（16 文字）と、終わりの 0 */
     .equ MM_LINE,PL_VARS+0x360      /* 1 行を組み立てる場所 */
     .equ MM_LIST,PL_VARS+0x400      /* 一覧の控え。1 件 24 バイト：題名 20・ゲームの番号 2・データの番号 1・予備 1。最大 128 件 */
@@ -9,6 +19,14 @@
     .equ MM_ROWS,8                  /* 一覧の 1 画面の件数（2 のべき乗） */
     .equ MM_RED,0x2000              /* FIX の色の組 2＝赤、3＝黄 */
     .equ MM_YELLOW,0x3000
+
+    .macro MM_PUT                   /* タイル D0 を、VADDR に入れた場所へ書く。AES 版は下半分も書く。AES 版だけ D0 を壊す */
+    move.w %d0,VDATA
+    .ifdef CARD_LOCK
+    addi.w #0x100,%d0
+    move.w %d0,VDATA
+    .endif
+    .endm
 
     .macro TEXTAT col,row,color,label
     lea \label(%pc),%a0
@@ -19,28 +37,34 @@
 
 /* メニュー。「戻る」か B ボタンで、呼び出し元へ戻る。レジスターは全部壊す。 */
 memory_screen:
-    moveq #0,%d6                    /* D6＝選んでいる行（0〜4） */
+    moveq #0,%d6                    /* D6＝選んでいる行（0〜MM_ITEMS−1） */
 mm_menu:
     jsr fix_clear
     TEXTAT 10,3,MM_YELLOW,mm_t_title
     TEXTAT 9,7,0,mm_t_1
     TEXTAT 9,10,0,mm_t_2
     TEXTAT 9,13,0,mm_t_3
+    .ifdef CARD_LOCK
+    TEXTAT 9,16,0,mm_t_copy
+    TEXTAT 9,19,0,mm_t_4
+    TEXTAT 9,22,0,mm_t_5
+    .else
     TEXTAT 9,16,0,mm_t_4
     TEXTAT 9,19,0,mm_t_5
+    .endif
 1:  moveq #7,%d2                    /* 印：選んでいる行だけに出す。行は 7 から 3 行おき */
     moveq #0,%d3
-2:  move.w #0xff,%d0
+2:  move.w #MM_BLANK,%d0
     cmp.w %d3,%d6
     bne 3f
     move.w #PF_ICON,%d0             /* 赤い三角 */
 3:  move.w #0x7002+7*32,%d1
     add.w %d2,%d1
     move.w %d1,VADDR
-    move.w %d0,VDATA
+    MM_PUT
     addq.w #3,%d2
     addq.w #1,%d3
-    cmpi.w #5,%d3
+    cmpi.w #MM_ITEMS,%d3
     blo 2b
 4:  bsr mm_wait
     btst #0,%d4                     /* 上 */
@@ -52,23 +76,23 @@ mm_menu:
 5:  btst #1,%d4                     /* 下 */
     beq 6f
     addq.w #1,%d6
-    cmpi.w #4,%d6
+    cmpi.w #MM_ITEMS-1,%d6
     bls 1b
-    moveq #4,%d6
+    moveq #MM_ITEMS-1,%d6
     bra 1b
 6:  btst #5,%d5                     /* B：戻る */
     bne 9f
     btst #4,%d5                     /* A：決める */
     beq 4b
-    cmpi.w #4,%d6
+    cmpi.w #MM_ITEMS-1,%d6
     beq 9f
     move.w %d6,-(%sp)
     jsr fix_clear
     move.w (%sp),%d0
     beq 7f
-    cmpi.w #3,%d0
+    cmpi.w #MM_ITEMS-2,%d0
     beq 8f
-    subq.w #1,%d0                   /* 0＝一覧だけ、1＝消す */
+    subq.w #1,%d0                   /* 0＝一覧だけ、1＝消す、2＝コピーする（AES 版だけ） */
     bsr mm_files
     bra 10f
 7:  bsr mm_format
@@ -82,8 +106,10 @@ mm_menu:
 mm_wait:
     movem.l %d0-%d3/%d6-%d7/%a0-%a6,-(%sp)
     jsr wait_vblank
+    .ifndef CARD_LOCK
     addq.w #1,PL_TIME
     bsr pl_drive                    /* 曲の終わりを見て、次へ進める */
+    .endif
     movem.l (%sp)+,%d0-%d3/%d6-%d7/%a0-%a6
     move.b 0x10fd98,%d4
     or.b 0x10fd9e,%d4
@@ -109,6 +135,11 @@ mm_card:
     move.b %d0,C_CMD
     jsr card
     move.b C_ANS,%d0
+    .ifdef CARD_LOCK                /* 処理の途中でカードを抜かれると、書けていなくても成功と返る事があるので、入っているかを見直す */
+    bne 1f
+    bsr mc_present
+1:  tst.b %d0
+    .endif
     rts
 /* 結果の番号 D0 に合う案内を出して、ボタンを待つ。0 なら「終わりました」。D0〜D2・D4・D5・A0 を壊す。 */
 mm_result:
@@ -127,6 +158,23 @@ mm_result:
     lea mm_t_broken(%pc),%a0
     cmpi.b #0x83,%d0
     beq 1f
+    .ifdef CARD_LOCK                /* 抜き差し出来るカードだけで起きる失敗 */
+    lea mm_t_nocard(%pc),%a0
+    cmpi.b #0x80,%d0
+    beq 1f
+    lea mm_t_full(%pc),%a0
+    cmpi.b #0x84,%d0
+    beq 1f
+    lea mm_t_protected(%pc),%a0
+    cmpi.b #0x85,%d0
+    beq 1f
+    lea mm_t_changed(%pc),%a0       /* $86 から後は、aes_memory.s が付けた番号 */
+    cmpi.b #0x87,%d0
+    beq 1f
+    lea mm_t_same(%pc),%a0
+    cmpi.b #0x88,%d0
+    beq 1f
+    .endif
     lea mm_t_failed(%pc),%a0
 1:  FIXAT 6,11,%d0
     moveq #0,%d1
@@ -146,8 +194,8 @@ mm_format:
     bra mm_result
 9:  rts
 
-/* 一覧。D0＝1 なら、選んだデータを消せる。
-   D7＝消せるか、D6＝選んでいる番号、D3＝件数。 */
+/* 一覧。D0＝1 なら、選んだデータを消せる。2 ならコピー出来る。
+   D7＝受け取った D0、D6＝選んでいる番号、D3＝件数。 */
 mm_files:
     move.w %d0,%d7
     moveq #0,%d6
@@ -168,7 +216,11 @@ mm_reload:
     bra 3f
 2:  cmpi.b #0x82,%d0                /* $82＝もう無い。ほかは失敗 */
     bne mm_result
-3:  tst.w %d3
+3:
+    .ifdef CARD_LOCK
+    bsr mc_snap                     /* 後で、カードが差し替えられていないかを調べるための控え */
+    .endif
+    tst.w %d3
     beq mm_result                   /* D0＝$82：1 件も無い */
     cmp.w %d3,%d6
     blo mm_page
@@ -180,6 +232,11 @@ mm_page:
     tst.w %d7
     beq 1f
     lea mm_t_3(%pc),%a0
+    .ifdef CARD_LOCK
+    cmpi.w #2,%d7
+    bne 1f
+    lea mm_t_copy(%pc),%a0
+    .endif
 1:  FIXAT 5,2,%d0
     move.w #MM_YELLOW,%d1
     bsr pl_text
@@ -187,6 +244,11 @@ mm_page:
     tst.w %d7
     beq 1f
     lea mm_t_delete(%pc),%a0
+    .ifdef CARD_LOCK
+    cmpi.w #2,%d7
+    bne 1f
+    lea mm_t_copy2(%pc),%a0
+    .endif
 1:  FIXAT 5,25,%d0
     moveq #0,%d1
     bsr pl_text
@@ -231,7 +293,7 @@ mm_page:
     bne 2b
 /* 印を、選んでいる行に出す。 */
 5:  moveq #0,%d2
-6:  move.w #0xff,%d0
+6:  move.w #MM_BLANK,%d0
     move.w %d6,%d1
     andi.w #MM_ROWS-1,%d1
     cmp.w %d1,%d2
@@ -241,15 +303,20 @@ mm_page:
     add.w %d2,%d1
     add.w %d2,%d1
     move.w %d1,VADDR
-    move.w %d0,VDATA
+    MM_PUT
     addq.w #1,%d2
     cmpi.w #MM_ROWS,%d2
     blo 6b
+mm_files_key:
 8:  bsr mm_wait
     btst #5,%d5
     bne 9f
     btst #4,%d5
     bne mm_pick
+    .ifdef CARD_LOCK
+    btst #6,%d5                     /* C：全部コピー */
+    bne mm_copy_all
+    .endif
     move.w %d6,%d2                  /* D2＝動く前 */
     moveq #-1,%d0
     lsr.b #1,%d4
@@ -276,7 +343,7 @@ mm_page:
     beq 5b
     bra mm_page
 9:  rts
-/* 選んだデータを消す。確認してから。
+/* 選んだデータを消す（AES 版のコピーの画面では、コピーする）。確認してから。
    消す処理（命令 4）は、番号で先頭から探す。管理情報が壊れて同じ番号のデータが 2 つある時は、選んでいない方が消えるので、消さずに案内を出す。 */
 mm_pick:
     tst.w %d7
@@ -300,6 +367,10 @@ mm_pick:
     bra mm_result
 2:  lea 24(%a1),%a1
     dbra %d2,1b
+    .ifdef CARD_LOCK
+    cmpi.w #2,%d7
+    beq mm_copy
+    .endif
     TEXTAT 5,23,MM_RED,mm_t_sure
     bsr mm_yes
     beq mm_page
@@ -307,41 +378,17 @@ mm_pick:
     mulu #24,%d0
     lea MM_LIST,%a2
     adda.l %d0,%a2
+    .ifdef CARD_LOCK                /* 確認の間に別のカードへ替えられていたら、同じ番号でも別のデータなので消さない */
+    bsr mc_unchanged
+    bne mm_result
+    .endif
     move.w 20(%a2),C_GAME
     move.b 22(%a2),C_SUB
     moveq #4,%d0                    /* 命令 4：消す */
     bsr mm_card
     bne mm_result
     bra mm_reload
-/* D0 の下位 4 ビットを 16 進の字にして (A1)+ へ。D0 は変えない。D1 を壊す。 */
-mm_hex:
-    moveq #15,%d1
-    and.w %d0,%d1
-    move.b mm_digits(%pc,%d1.w),(%a1)+
-    rts
-mm_digits:
-    .ascii "0123456789ABCDEF"
-/* 字 D0 を (A1)+ へ。0 は空白、字の絵が無い番号は「?」にする。D0 を壊す。
-   番号は本物の BIOS と同じ：$20〜$7E＝英数字、$80〜$BB＝ひらがな、$C0〜$FB＝カタカナ。仮名の題名を付けるゲームがある（真説サムライスピリッツ 武士道烈伝）。 */
-mm_char:
-    tst.b %d0
-    bne 1f
-    moveq #' ',%d0
-1:  cmpi.b #0x20,%d0
-    blo 2f
-    cmpi.b #0x7e,%d0
-    bls 3f
-    cmpi.b #0x80,%d0
-    blo 2f
-    cmpi.b #0xfb,%d0
-    bhi 2f
-    cmpi.b #0xbb,%d0
-    bls 3f
-    cmpi.b #0xc0,%d0
-    bhs 3f
-2:  moveq #'?',%d0
-3:  move.b %d0,(%a1)+
-    rts
+    .include "memory_char.s"
 
 /* 使う人の名前。字の表から選んで A で入れる。C で 1 文字消す。D で英数字・ひらがな・カタカナを替える。END で保存し、B で保存せずに戻る。
    D6＝字の表の横（0〜9）、D7＝縦（0〜5 は字、6 は SPACE・DELETE・END）、D3＝入れた文字数。 */
@@ -358,7 +405,11 @@ mm_user:
     beq 1f
     cmpi.b #0x82,%d0                /* $82＝まだ付けていない */
     bne mm_result
-1:  moveq #16,%d3                   /* 終わりの空白を除いた長さ */
+1:
+    .ifdef CARD_LOCK
+    bsr mc_snap
+    .endif
+    moveq #16,%d3                   /* 終わりの空白を除いた長さ */
     lea MM_NAME+16,%a0
 2:  move.b -(%a0),%d0
     beq 3f
@@ -405,8 +456,10 @@ mm_user_draw:
     move.w %a1,%d0
     addq.w #1,%a1
     bsr mm_letter
+    .ifndef CARD_LOCK               /* AES 版は、どの字もタイル $100＋番号（上半分） */
     tst.b %d0
     bpl 10f
+    .endif
     addi.w #0x100,%d0               /* 仮名の絵は、タイル $100＋番号 */
 10:
     cmp.w %d4,%d6
@@ -414,7 +467,7 @@ mm_user_draw:
     cmp.w %d2,%d7
     bne 5f
     ori.w #MM_RED,%d0
-5:  move.w %d0,VDATA
+5:  MM_PUT
     addq.w #1,%d4
     cmpi.w #10,%d4
     blo 4b
@@ -523,7 +576,12 @@ mm_enter:
     move.b #' ',(%a0,%d3.w)
     addq.w #1,%d3
     bra 4b
-5:  move.l %a0,C_PTR
+5:
+    .ifdef CARD_LOCK
+    bsr mc_unchanged
+    bne mm_result
+    .endif
+    move.l %a0,C_PTR
     moveq #6,%d0                    /* 命令 6：名前を書く */
     bsr mm_card
     bra mm_result
@@ -554,7 +612,11 @@ mm_letter:
     rts
 mm_letters:                         /* 60 字 */
     .ascii "ABCDEFGHIJKLMNOPQRSTUVWXYZ.-!&0123456789"
+    .ifdef CARD_LOCK                /* 「@」の絵が無いカートリッジがあるので、代わりに $5C（¥）を入れる */
+    .ascii "?'\"():+*/=,;#%\\$<>[]"
+    .else
     .ascii "?'\"():+*/=,;#%@$<>[]"
+    .endif
     .if .-mm_letters-60
     .error "字の表が 60 字ではありません"
     .endif
@@ -564,9 +626,29 @@ mm_lows:                            /* {書く場所, 字} */
     .word 0x7002+29*32+21,mm_t_end-mm_lows
 
 mm_t_title:
+    .ifdef CARD_LOCK
+    .asciz "MEMORY CARD MANAGER"
+mm_t_1:
+    .asciz "INITIALIZE CARD"
+mm_t_copy:
+    .asciz "COPY SAVE DATA"
+mm_t_copy2:
+    .asciz "A:COPY   C:COPY ALL   B:BACK"
+mm_t_nocard:
+    .asciz "NO MEMORY CARD"
+mm_t_full:
+    .asciz "NOT ENOUGH FREE SPACE"
+mm_t_protected:
+    .asciz "THE CARD IS WRITE PROTECTED"
+mm_t_changed:
+    .asciz "THE CARD WAS CHANGED"
+mm_t_same:
+    .asciz "THIS IS THE SAME CARD"
+    .else
     .asciz "SAVE DATA MANAGER"
 mm_t_1:
     .asciz "INITIALIZE SAVE AREA"
+    .endif
 mm_t_2:
     .asciz "LIST SAVE DATA"
 mm_t_3:
@@ -576,7 +658,11 @@ mm_t_4:
 mm_t_5:
     .asciz "EXIT"
 mm_t_format1:
+    .ifdef CARD_LOCK
+    .asciz "INITIALIZE THE MEMORY CARD?"
+    .else
     .asciz "INITIALIZE THE SAVE AREA?"
+    .endif
 mm_t_format2:
     .asciz "ALL SAVE DATA WILL BE LOST"
 mm_t_yesno:

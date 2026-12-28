@@ -8,6 +8,7 @@
 ・--mash：このフレームから、約 1 秒ごとに B（ネオジオの A ボタン）を 8 フレームずつ押す。
 ・--ram 600,900：そのフレームのメインメモリーを ramフレーム.bin に残す（コアが見せている物を、そのままの並びで）。
 ・--wav：コアが出した音を sound.wav に残す（16 ビットのステレオ。速さはコアが答えた値）。
+・--sram-in ファイル：始める前に、セーブの中身をこのファイルから入れる。--sram-out ファイル：終わった時の中身を書き出す。
 ・--log：コアの設定の一覧と、コアのログを全部出す。
 終わりの番号：0＝最後まで動いた、2＝ゲームを読み込めなかった。
 """
@@ -21,7 +22,7 @@ import wave
 from PIL import Image
 
 # libretro のパッドの番号（libretro.h で決まっている値）
-PAD = {"B": 0, "Y": 1, "Select": 2, "Start": 3, "Up": 4, "Down": 5, "Left": 6, "Right": 7, "A": 8, "X": 9}
+PAD = {"B": 0, "Y": 1, "Select": 2, "Start": 3, "Up": 4, "Down": 5, "Left": 6, "Right": 7, "A": 8, "X": 9, "L": 10, "R": 11, "L2": 12, "R2": 13}
 HOLD = 8          # ボタンを押し続けるフレームの数
 
 ap = argparse.ArgumentParser()
@@ -30,6 +31,7 @@ ap.add_argument("frames", type=int), ap.add_argument("out")
 ap.add_argument("--shots", default=""), ap.add_argument("--every", type=int, default=0)
 ap.add_argument("--set", action="append", default=[]), ap.add_argument("--keys", default="")
 ap.add_argument("--ram", default=""), ap.add_argument("--mash", type=int, default=0), ap.add_argument("--log", action="store_true"), ap.add_argument("--wav", action="store_true")
+ap.add_argument("--sram-in"), ap.add_argument("--sram-out")
 arg = ap.parse_args()
 
 out = pathlib.Path(arg.out).resolve()
@@ -183,6 +185,12 @@ core.retro_set_input_state(on_input)
 
 loaded = core.retro_load_game(C.byref(GameInfo(content, None, 0, None)))
 print("読み込み", "成功" if loaded else "失敗")
+if loaded and arg.sram_in:                                  # 0＝セーブ用のメモリー（RETRO_MEMORY_SAVE_RAM）
+    content_in = pathlib.Path(arg.sram_in).read_bytes()
+    data, size = core.retro_get_memory_data(0), core.retro_get_memory_size(0)
+    if not data or size != len(content_in):                 # 大きさが違う物を入れると、ほかのメモリーを壊す
+        sys.exit(f"セーブの大きさが合わない：コア {size}、ファイル {len(content_in)}")
+    C.memmove(data, content_in, size)
 if loaded:
     for f in range(1, arg.frames + 1):
         now["frame"] = f
@@ -192,6 +200,9 @@ if loaded:
         if f in ram_at:                                     # 2＝メインメモリー（libretro.h の RETRO_MEMORY_SYSTEM_RAM）
             data, size = core.retro_get_memory_data(2), core.retro_get_memory_size(2)
             (out / f"ram{f:05d}.bin").write_bytes(C.string_at(data, size) if data else b"")
+if loaded and arg.sram_out:
+    data, size = core.retro_get_memory_data(0), core.retro_get_memory_size(0)
+    pathlib.Path(arg.sram_out).write_bytes(C.string_at(data, size) if data else b"")
 if loaded and arg.wav:
     timing = (C.c_double * 8)()                             # retro_system_av_info。画面の情報 20 バイトの後ろ（24 バイト目から）に、fps・音の速さが続く
     core.retro_get_system_av_info(timing)

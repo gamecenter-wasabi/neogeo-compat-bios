@@ -10,6 +10,7 @@
     .equ SP_SKIP,20                 /* 何フレーム目から始めるか。絵と音の準備と片付けにかかる分だけ、星しか出ない初めの所を
                                        省き、読み込みの始まる時刻を本物とそろえる。make_splash_sound.py の SKIP と同じ値 */
     .equ SP_BUF,0x10000             /* 圧縮した絵を戻す場所。ゲームのプログラムを読む前の RAM を借り、終わったら 0 に戻す */
+    .equ SP_USED,539*512            /* SP_BUF に使う大きさ。絵（SP_BYTES）より音の方が大きい。539＝splash_z80.s の BLOCKS */
     .equ SP_Z80,128                 /* Z80 のプログラムの大きさ */
 /* 絵を用意して、起動画面を始める。割り込みを止めて呼ぶ。この後は垂直帰線ごとに splash_tick が画面を動かすので、
    その間に CD の目次を読める。レジスターは全部壊す。 */
@@ -26,9 +27,21 @@ splash_start:
     move.l (%a0)+,UP_SRC
     move.l (%a0)+,UP_SIZE
     jsr upload
-    dbra %d0,1b
+    cmpi.w #2,%d0                   /* 絵を送り終えたら、空いた SP_BUF に音を写す。ROM から直接送るより速い（cd.s の dma_start） */
+    bne 3f
+    movem.l %d0/%a0,-(%sp)
+    lea sp_sound,%a0
+    lea SP_BUF,%a1
+    move.w #(sp_sound_end-sp_sound)/32-1,%d0
+2:  movem.l (%a0)+,%d1-%d7/%a2
+    movem.l %d1-%d7/%a2,(%a1)
+    lea 32(%a1),%a1
+    move.b #0,WD
+    dbra %d0,2b
+    movem.l (%sp)+,%d0/%a0
+3:  dbra %d0,1b
     lea SP_BUF,%a0
-    move.l #SP_BYTES,%d0
+    move.l #SP_USED,%d0
     bsr sp_clear
     lea sp_pal_star(%pc),%a0
     lea PALETTE+2*32,%a1
@@ -143,7 +156,7 @@ sp_uploads:
     .word 0x0200
     .long SP_BUF,SP_BYTES
     .word 0x0400
-    .long sp_sound,sp_sound_end-sp_sound
+    .long SP_BUF,sp_sound_end-sp_sound
     .word 0x0300
     .long sp_z80,SP_Z80
 /* 圧縮した絵を戻す。A0＝圧縮した絵（形は tools/cd/lz.py の頭に書いてある）、A1＝先。A0〜A2・D0〜D2 を壊す。 */
@@ -350,6 +363,9 @@ sp_z80:
 sp_z80_end:
     .if sp_z80_end-sp_z80-SP_Z80
     .error "splash_z80.s のプログラムの大きさが、SP_Z80 と合いません"
+    .endif
+    .if SP_BYTES>SP_USED            /* 片付けは SP_USED の分だけを 0 に戻す */
+    .error "SP_USED が SP_BYTES より小さくなっています"
     .endif
     .if SP_BYTES&63                 /* sp_clear は 64 バイト単位でしか消せない */
     .error "SP_BYTES が 64 の倍数ではありません"

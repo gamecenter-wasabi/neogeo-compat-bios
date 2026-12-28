@@ -46,7 +46,9 @@ def fixed_list():
         return re.sub(r'(<part name="cart"[^>]*>)', r'\1<feature name="slot" value="rom"/>', part, count=1)
     folder = ROOT / "hash_fixed"
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "neogeo.xml").write_text(re.sub(r"<software name=.*?</software>", fix, text, flags=re.S), encoding="utf-8", newline="\n")
+    path, new = folder / "neogeo.xml", re.sub(r"<software name=.*?</software>", fix, text, flags=re.S)
+    if not path.exists() or path.read_text(encoding="utf-8") != new:   # 同じなら書かない。別のテストの MAME が読んでいる間は、書こうとするとエラーになる
+        path.write_text(new, encoding="utf-8", newline="\n")
     return folder
 
 

@@ -3,15 +3,15 @@ from argparse import ArgumentParser
 from hashlib import sha256
 from pathlib import Path
 
-# 2026-12-27 の版の SHA-256。本体は68000の読み取り順（ビッグエンディアン）。BIOSを変えたら書き換える。
+# 2026-12-28 の版の SHA-256。本体は68000の読み取り順（ビッグエンディアン）。BIOSを変えたら書き換える。
 EXPECTED = {
-    "mvs_cart_boot.bin": "e72a5db15d78f3e45bf197659bfe92d7795931c173c9d5697325bac757c11e0f",
-    "mvs_sound_boot.bin": "fb2670e9ea89e75cd739e1595891939266fe4a7d75dd28fb803cd8768b3a86f2",
-    "neocd.bin": "211793bd07c533e411872808906750ab24af316174f7504eaaae03c840c70cfe",
-    "neo-epo.bin": "292b8c658537770161ad8744c334630120274195251847f6085b2b9f7303216f",  # AES。エミュレーターが読む形（2 バイトごとに入れ替えた並び）
-    "neo-po.bin": "0de61e264b160e6c6b68a4531a0abb60595f266d5b98450b908f267135c6ef77",
+    "mvs_cart_boot.bin": "7f7cec6e22933c5acf7088246a11e376a4dfafee66bca9badd0de73963c84bd3",
+    "mvs_sound_boot.bin": "77fa195ebab4f37569eb5e5f62168174aae67c28a29cd733febc488cc117fbcd",
+    "neocd.bin": "bde56f63f14bfff47085d1755053b0b82808a19eda4d410b92d99115f89c7550",
+    "neo-epo.bin": "e3173fe207196397d66c12726883bf5bd4240c6863bd890d265fbb41da40aa1e",  # AES。エミュレーターが読む形（2 バイトごとに入れ替えた並び）
+    "neo-po.bin": "aed7904b7ec59a1932bf3871a8c3d360beb3cd13122e2f9e93043de5bf36ed6a",
     "000-lo.lo": "2a76f023dc578804c6bcd58ed514ffc04fcb433b3bd75d4452575ffda57a0707",
-    "sfix.sfix": "cc7cf220ca261a5918e2473590d42a95676ef9e77a6a55c7c24b3241b84b7056",
+    "sfix.sfix": "ba7556f28df4d0f35bbfbe68850686d88c972c91f70418c17d131f30c1868fe2",
 }
 SIZE = {"neocd.bin": 524288}  # 書いていない物は 131,072 バイト
 

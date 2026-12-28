@@ -121,7 +121,7 @@
     ABS_JMP nothing
     ABS_JMP nothing
     ABS_JMP card
-    ABS_JMP card_error
+    ABS_JMP aes_card_error
     ABS_JMP nothing
     ABS_JMP nothing
 
@@ -201,6 +201,15 @@ reset_ram:
 
     bsr.w controller_setup
     bsr.w read_pads
+
+    /* 1P の A・B・C・D を全部押したまま起動した時は、メモリーカードの管理画面へ行く（本物と同じ操作）。
+       ビット 4〜7 が A〜D で、押している間は 0。 */
+
+    move.b 0x300000,%d0
+    andi.b #0xf0,%d0
+    bne.s 1f
+    jmp aes_memory
+1:
     bsr.w load_soft_dips
 
     /* 電源を入れるたびに、ゲームの初期化から始める。 */
@@ -609,6 +618,9 @@ idle_loop:
     .org 0x5000,0xff
 
     .include "card.s"
+
     .include "aes_splash.s"
+    .include "aes_memory.s"
+    .include "card_ask.s"
 
     .org 0x20000,0xff

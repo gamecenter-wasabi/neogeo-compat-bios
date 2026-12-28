@@ -12,6 +12,7 @@
     .equ VSTEP,0x3c0004
     .equ BG,0x401ffe
     .equ PALETTE,0x400000
+    .equ RAM_END,0x200000           /* 主メモリーの終わり（2MB） */
     .equ AREA,0xe00000              /* 転送領域。中に見えるメモリーは A_KIND で選ぶ */
 
     /* CD 版だけにある制御レジスター（公開資料と MAME の neogeocd.cpp の説明による） */
@@ -526,9 +527,13 @@ fix_upload:
     move.l %d0,UP_DEST
     move.l %a0,UP_SRC
     move.l %d1,UP_SIZE
+    move.b UP_BUSY,-(%sp)           /* 垂直帰線の cdda_tick が、途中で転送領域を切り替えないようにする */
+    move.b #1,UP_BUSY
     bsr bus_take
     bsr upload_copy
-    bra bus_release
+    bsr bus_release
+    move.b (%sp)+,UP_BUSY
+    rts
 /* 案内の 1 行。横 40 文字の中央に置く。row＝上からの行、len＝文字数。FIX の表は $7000 から縦に 32 個ずつ並ぶ。 */
     .macro LINE row,len,text
     .word 0x7000+((40-\len)/2)*32+\row
@@ -1110,9 +1115,13 @@ bcd_next:
     rts
 
 /* ---- DMA ---- */
-/* A0＝元、A1＝先、D1＝語数、A2＝命令列。終わるまで CPU は止まる。D0・A2〜A4 を壊す。
+/* A0＝元、A1＝先、D1＝語数、A2＝命令列（dma_words か dma_spread）。終わるまで CPU は止まる。D0・A2〜A4 を壊す。
+   元が主メモリーの外（BIOS の ROM）の時は、DMA を使わずに copy_rom で写す。本物の BIOS は ROM からの DMA を 1 度も使わず、
+   Geolith は主メモリーからの DMA しか受け付けない（転送が丸ごと飛ばされ、画面に前の絵が残る）。
    停止（+$61 へ 0）は、必ず番地より先に書く。NeoCD では、停止を書くと番地・語数・命令列が全部 0 に戻るため。 */
 dma_start:
+    cmpa.l #RAM_END,%a0
+    bhs copy_rom
     move.l %a1,%d0
     lea DMA,%a3
     move.b #0,0x61(%a3)
@@ -1131,6 +1140,33 @@ dma_start_cd:
 2:  move.w (%a2)+,(%a4)+
     dbra %d0,2b
     move.b #0x40,0x61(%a3)
+    rts
+/* dma_start の代わりに、CPU で写す。受け取る値と壊すレジスターは dma_start と同じ。割り込みを受けるので、
+   呼ぶ側は UP_BUSY か CD_LOAD を立てて、途中で転送領域を切り替えられないようにしておく。 */
+copy_rom:
+    move.l %d1,-(%sp)
+    beq 9f
+    movea.l %a0,%a3
+    movea.l %a1,%a4
+    cmpa.l #dma_spread,%a2
+    beq 2f
+1:  move.w (%a3)+,(%a4)+            /* 語のままの写し */
+    subq.l #1,%d1
+    bne 1b
+    bra 9f
+2:  lsr.l #1,%d1                    /* 1 バイトを 1 語の下位へ分ける写し。2 語ずつ写すので、語数が奇数なら先に 1 語を済ませる */
+    bcc 3f
+    move.b (%a3)+,1(%a4)
+    move.b (%a3)+,3(%a4)
+    addq.l #4,%a4
+    tst.l %d1
+    beq 9f
+3:  move.l (%a3)+,%d0
+    movep.l %d0,1(%a4)              /* 奇数番地だけに 4 バイトを書く */
+    addq.l #8,%a4
+    subq.l #1,%d1
+    bne 3b
+9:  move.l (%sp)+,%d1
     rts
 /* DMA コントローラーの命令列。値はハードウェアの仕様で決まっている物で、エミュレーターは先頭の語で種類を見分ける。 */
 dma_words:                          /* 語のコピー */
