@@ -1,17 +1,22 @@
-"""RetroArch 用のコア（FBNeo・NeoCD）で、手元のゲームを全部起動し、自作と本物の BIOS の画面を比べる。
+"""RetroArch 用のコア（FBNeo・NeoCD・Geolith）で、手元のゲームを全部起動し、自作と本物の BIOS の画面を比べる。
 
 役割：MAME 以外のエミュレーターでも動くかを、全部のゲームで確認する。1 本ずつの起動は run_libretro.py が行う。
 使い方（README.md のあるフォルダから。numpy と Pillow が要る）：
   python tools/regress_libretro.py run 種類 名前 [ゲーム …] … 起動して画面を保存する。種類は cd・mvs・aes・aesj（日本版）と、
                                                                  何も押さずにデモを見る cdd・mvsd・aesd、
-                                                                 約 8 分動かして、途中で止まらないかを見る cdl
+                                                                 約 8 分動かして、途中で止まらないかを見る cdl。
+                                                                 Geolith で同じ事をする cdg・cdgd・cdgl
   python tools/regress_libretro.py cmp 本物の名前 自作の名前  … 画面を比べ、表（TSV）を書く（regress_aes.py の cmp と同じ処理）
 
 場所は、設定（local_settings.py）の emu_tmp のフォルダで決まる。
-  cores/        neocd_libretro.dll と fbneo_libretro.dll
+  cores/        neocd_libretro.dll・fbneo_libretro.dll・geolith_libretro.dll
   sys/名前/     BIOS のフォルダ。名前の「_」より前がここの名前になる（例：own_mvs なら sys/own）。
-                NeoCD は neocd/ の neocd.bin と 000-lo.lo、FBNeo は fbneo/patched/neogeo.zip を読む
+                NeoCD は neocd/ の neocd.bin と 000-lo.lo、FBNeo は fbneo/patched/neogeo.zip、
+                Geolith は neocdz.zip（フォルダのすぐ下）を読む
   r/名前/ゲーム/snap/  保存した画面。同じ名前でもう一度動かすと、前の結果を消してから作る
+
+Geolith は、BIOS の ROM から直接送る DMA を飛ばす（ほかのコアは受け付けるので、画面の崩れに気付けない）。
+本物の BIOS はこの送り方をしないので、飛ばした記録が 1 回でもあれば、最後まで動いても不合格にする。
 """
 import os
 import shutil
@@ -45,10 +50,13 @@ KINDS = {
     "aesd": ("fbneo", 4800, "", 0, ["fbneo-neogeo-mode=AES_EUR"]),
 }
 
+# Geolith の 3 つは、NeoCD の同じ種類と、時間も操作も同じにする（結果を並べて比べられるように）
+KINDS |= {new: ("geolith", *KINDS[old][1:]) for new, old in (("cdg", "cd"), ("cdgd", "cdd"), ("cdgl", "cdl"))}
+
 
 def contents(kind):
     """種類に合うゲームを {名前: ファイル} で返す。カートリッジは、AES のテストと同じ一覧（MAME の一覧にある物）を使う。"""
-    if KINDS[kind][0] == "neocd":
+    if KINDS[kind][0] in ("neocd", "geolith"):
         return {p.stem: p for p in sorted(Path(place("cd_discs")).glob("*.chd"))}
     return {g: Path(place("mvs_roms"), f"{g}.zip") for g in games()}
 
@@ -61,10 +69,12 @@ def run_one(kind, name, game, path):
     out.mkdir(parents=True)
     cmd = [sys.executable, str(HERE / "run_libretro.py"), str(ROOT / "cores" / f"{core}_libretro.dll"),
            str(ROOT / "sys" / name.split("_")[0]), str(path), str(frames), str(out / "snap"),
-           "--every", str(1000 if kind == "cdl" else EVERY),   # 長い物は、書く量を減らすため約 17 秒ごと
+           "--every", str(1000 if kind in ("cdl", "cdgl") else EVERY),   # 長い物は、書く量を減らすため約 17 秒ごと
            "--keys", keys, "--mash", str(mash)]
     for item in options + (["fbneo-allow-patched-romsets=enabled"] if core == "fbneo" else []):
         cmd += ["--set", item]
+    if core == "geolith":
+        return game, run_geolith(cmd + ["--defaults", "--log"], out)
     with open(out / "log.txt", "wb") as log:
         try:
             return game, subprocess.run(cmd, cwd=out, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, timeout=900).returncode
@@ -72,18 +82,42 @@ def run_one(kind, name, game, path):
             return game, "時間切れ"
 
 
+def run_geolith(cmd, out):
+    """Geolith で 1 本を動かし、0（合格）か、不合格の理由を返す。run_one から呼ばれる。
+
+    ログは 1 本で数万行になるので、音の命令と割り込みの行を除いて log.txt に書く（ディスクへ書く量を減らすため）。
+    """
+    try:
+        done = subprocess.run(cmd, cwd=out, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=900,
+                              env=os.environ | {"PYTHONIOENCODING": "utf-8"})   # 決めないと、日本語の行が文字化けする
+    except subprocess.TimeoutExpired:
+        return "時間切れ"
+    text = done.stdout.decode("utf-8", "replace")
+    (out / "log.txt").write_text("\n".join(x for x in text.splitlines() if not x.startswith(("Z80 port", "IRQ Ack"))), encoding="utf-8")
+    if done.returncode:
+        return done.returncode
+    if "CD BIOS family" not in text:             # CD を始めると必ず出る行。無ければログが届いていないので、0 回と数えてはいけない
+        return "コアのログが無い"
+    skipped = text.count("DMA to unknown address")
+    return f"飛ばされた DMA {skipped} 回" if skipped else 0
+
+
 def run(kind, name, names):
-    """指定したゲーム（無ければ全部）を起動し、最後まで動かなかった物を出す。1 本でもあれば、終わりの番号を 1 にする。"""
+    """指定したゲーム（無ければ全部）を起動し、最後まで動かなかった物（Geolith は、飛ばされた DMA があった物も）を出す。1 本でもあれば、終わりの番号を 1 にする。"""
     folder_name(name)                            # フォルダの名前になり、中を消すので先に調べる
     if not (ROOT / "sys" / name.split("_")[0]).is_dir():
         sys.exit(f"BIOS のフォルダがありません：{ROOT / 'sys' / name.split('_')[0]}")
+    if KINDS[kind][0] == "geolith" and not (ROOT / "sys" / name.split("_")[0] / "neocdz.zip").is_file():
+        sys.exit(f"Geolith が読む BIOS がありません：{ROOT / 'sys' / name.split('_')[0] / 'neocdz.zip'}")
     table = contents(kind)
+    if not table:                                # 場所の指定を間違えて 0 本の時に、合格にしない
+        sys.exit("ゲームが 1 本も見つかりません。local_settings.json の場所を確認してください")
     if unknown := [n for n in names if n not in table]:
         sys.exit(f"知らないゲームです：{unknown}")
     with ThreadPoolExecutor(JOBS) as pool:
         rows = list(pool.map(lambda g: run_one(kind, name, g, table[g]), names or table))
     bad = [r for r in rows if r[1] != 0]
-    print(f"{name}：{len(rows)} 本。最後まで動かなかった物 {len(bad)}", *(f"{g}({c})" for g, c in bad), sep="\n  ")
+    print(f"{name}：{len(rows)} 本。不合格 {len(bad)}", *(f"{g}({c})" for g, c in bad), sep="\n  ")
     return 1 if bad else 0
 
 

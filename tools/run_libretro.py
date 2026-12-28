@@ -10,6 +10,7 @@
 ・--wav：コアが出した音を sound.wav に残す（16 ビットのステレオ。速さはコアが答えた値）。
 ・--sram-in ファイル：始める前に、セーブの中身をこのファイルから入れる。--sram-out ファイル：終わった時の中身を書き出す。
 ・--log：コアの設定の一覧と、コアのログを全部出す。
+・--defaults：--set で決めていない設定に、コアの一覧の最初の値（初めの値）を返す。Geolith は、値が返らないと画面が真っ黒になるので要る。
 終わりの番号：0＝最後まで動いた、2＝ゲームを読み込めなかった。
 """
 
@@ -31,7 +32,7 @@ ap.add_argument("frames", type=int), ap.add_argument("out")
 ap.add_argument("--shots", default=""), ap.add_argument("--every", type=int, default=0)
 ap.add_argument("--set", action="append", default=[]), ap.add_argument("--keys", default="")
 ap.add_argument("--ram", default=""), ap.add_argument("--mash", type=int, default=0), ap.add_argument("--log", action="store_true"), ap.add_argument("--wav", action="store_true")
-ap.add_argument("--sram-in"), ap.add_argument("--sram-out")
+ap.add_argument("--sram-in"), ap.add_argument("--sram-out"), ap.add_argument("--defaults", action="store_true")
 arg = ap.parse_args()
 
 out = pathlib.Path(arg.out).resolve()
@@ -112,6 +113,8 @@ def on_env(command, data):
         i = 0
         while table[i].key:
             now["asked"][table[i].key] = table[i].value
+            if arg.defaults:                                # 値は「説明; 初めの値|ほかの値|…」の形
+                options.setdefault(table[i].key, table[i].value.partition(b"; ")[2].split(b"|")[0])
             i += 1
     elif command == 17:                                     # 途中で設定は変えない
         C.cast(data, C.POINTER(C.c_bool))[0] = False

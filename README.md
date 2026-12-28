@@ -10,11 +10,11 @@
 ## ダウンロード
 | 機種 | ページ | ZIP |
 |---|---|---|
-| ネオジオ CD | [ネオジオ CD 版 v1.4](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/cd-v1.4) | `neocdz.zip` |
-| MVS（業務用） | [MVS 版 v1.3](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/mvs-v1.3) | `neogeo.zip` |
-| AES（家庭用） | [AES 版 v1.2](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/aes-v1.2) | `aes.zip` |
+| ネオジオ CD | [ネオジオ CD 版 v1.5](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/cd-v1.5) | `neocdz.zip` |
+| MVS（業務用） | [MVS 版 v1.4](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/mvs-v1.4) | `neogeo.zip` |
+| AES（家庭用） | [AES 版 v1.3](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/aes-v1.3) | `aes.zip` |
 
-使う機種の物だけで動きます（`aes.zip` は MAME 用です。FBNeo など、下の表のコアで AES のゲームを動かす時は、`neogeo.zip` を使います）。同じページに並ぶ「Source code」は、自分で組み立てる人向けで、組み立て済みの BIOS は入っていません。
+使う機種の物だけで動きます（`aes.zip` は MAME と、RetroArch の Geolith 用です。FBNeo など、ほかのコアで AES のゲームを動かす時は、`neogeo.zip` を使います）。同じページに並ぶ「Source code」は、自分で組み立てる人向けで、組み立て済みの BIOS は入っていません。
 
 ## 使い方（MAME）
 確認したのは MAME 0.276 です（ネオジオ CD は、CDZ の `neocdz`）。0.289 でも、ネオジオ CD 1 本・MVS 10 本・AES 19 本が動く事を確認しました。
@@ -24,7 +24,7 @@
 3. 自分で用意したゲームを起動する。MVS と AES のゲームの ZIP は `roms` フォルダに置く。
    - ネオジオ CD：`mame neocdz -cdrom "ディスク.chd"`
    - MVS：`mame kof98`（`kof98` の所に、MAME でのゲームの名前を書く。`.zip` は付けない）。前にほかの BIOS を選んだ事がある時は、`-bios euro` を付ける
-   - `minasan`・`bakatono`・`janshin` は、いつも `-bios euro` を付ける（MAME が、この 3 セットだけ別の BIOS を選ぶため）。`kizuna4p` の起動の仕方は `互換性.md` にある
+   - `minasan`・`bakatono`・`janshin` は、いつも `-bios euro` を付ける（MAME が、この 3 セットだけ別の BIOS を選ぶため）。`kizuna4p` は `-bios` を付けずに起動する
    - AES：`mame aes kof98 -bios asia`（ゲームの名前と ROM は MVS と同じ）。`-bios japan` にすると、日本版として動く
    - メモリーカード（MVS・AES）：`-memc "カード.neo"` を付けると差し込まれる（ファイルが無ければ、MAME が新しく作る）。`irrmaze`・`kizuna4p`・`popbounc` は、カードを差すと起動しない（本物の BIOS でも同じ）
 
@@ -37,12 +37,14 @@ ZIP は展開せずに、コアごとに次の場所に置きます。`system` �
 | FBNeo | MVS・AES | `system/fbneo/patched/neogeo.zip` | MVS と同じ ZIP |
 | FBNeo | ネオジオ CD | `system/fbneo/patched/neocdz.zip` | `.chd`・`.cue`。ゲームを入れるフォルダの名前は `neocd` にする |
 | Geolith | ネオジオ CD | `system/neocdz.zip` | `.chd`。v1.4 以降を使う（v1.3 までは、読み込み中の画面が崩れる） |
+| Geolith | MVS・AES | MVS は `system/neogeo.zip`、AES は `system/aes.zip` | `.neo` |
 | FB Alpha・FB Alpha 2012 Neo Geo | MVS・AES | ゲームの ZIP と同じフォルダの `neogeo.zip` | MVS と同じ ZIP |
 | FB Alpha 2012 | MVS | ゲームの ZIP と同じフォルダの `neogeo.zip` | MVS と同じ ZIP |
 | MAME 2003-Plus | MVS・AES | ゲームの ZIP と同じフォルダの `neogeo.zip` | このコア用の ZIP |
 
 - FBNeo は、ふつうの場所に置いた BIOS をチェックサムで調べるので、必ず `patched` フォルダに置く。コアの設定の「Allow patched romsets」は `enabled`（初めからこの値）にしておく。
 - FBNeo で AES として動かす時は、コアの設定の「Neo-Geo mode」を `AES_EUR`（AES Europe/Asia）か `AES_JAP`（AES Japan）にする。それ以外の値では、どれを選んでも MVS として動く。
+- Geolith のカートリッジのゲームは、初めの設定では AES として動くので、`aes.zip` が要る（`neogeo.zip` だけでは起動しない）。MVS として動かす時は、コアの設定の「System Type」を「Neo Geo MVS (Arcade)」（設定ファイルでは `mvs`）にして、ゲームを開き直す。MVS では、地域の設定をどれにしても、BIOS の中身は同じ。
 - AES として動かす時は、FB Alpha の「Force Neo Geo mode」、FB Alpha 2012 Neo Geo の「Neo Geo Mode」を `AES` にする。FB Alpha 2012 は MVS だけで使う（AES の設定が効かなかった）。
 - MAME 2003-Plus は、「Specify Neo Geo BIOS」を `asia-aes` にすると AES として動く。ゲームの ZIP に本物の BIOS が入っていると、そちらが使われる。
 - FBNeo でメモリーカードを使う時は、コアの設定の「Memory card mode」を `per-game`（ゲームごとに 1 枚）か `shared`（全部のゲームで 1 枚）にする。初めの値は `disabled` で、カードは差さっていない。
@@ -54,13 +56,13 @@ ZIP の中身は次のとおりです。どれも自作で、ほかに用意す�
 |---|---|:-:|:-:|:-:|
 | `neocd.bin` | ネオジオ CD の BIOS | ○ | | |
 | `sp-s2.sp1`・`sm1.sm1` | MVS の BIOS（本体と、音の CPU） | | ○ | |
-| `sp-s3.sp1`・`sp-u2.sp1`・`asia-s3.rom` | `sp-s2.sp1` と同じ中身。FBNeo や古いコアが探す名前 | | ○ | |
+| `sp-s3.sp1`・`sp-u2.sp1`・`asia-s3.rom`・`japan-j3.bin`・`sp-45.sp1` | `sp-s2.sp1` と同じ中身。FBNeo・Geolith や古いコアが探す名前（`sp-45.sp1` だけは、同じ中身を 4 回並べた 512 KB） | | ○ | |
 | `neo-epo.bin`・`neo-po.bin` | AES の BIOS（欧州・アジア版と、日本版） | | ○ | ○ |
 | `000-lo.lo` | キャラクターを縦に縮小する時の表 | ○ | ○ | ○ |
 | `sfix.sfix` | 本体側の文字の絵 | | ○ | |
 | `sfix.sfx`・`mame.sm1`・`mamelo.lo` | `sfix.sfix`・`sm1.sm1`・`000-lo.lo` と同じ中身。MAME 2003-Plus が探す名前 | | ○ | |
 
-MAME では、`neocd.bin`・`sp-s2.sp1`・`sm1.sm1`・`sfix.sfix`・`neo-epo.bin`・`neo-po.bin` に、チェックサムの警告が出ます。本物と中身が違うためで、そのまま動きます。ほかのファイルの警告や「NOT FOUND」が出る時は、ゲームの ROM の不足や違いか、BIOS の置き場所を確かめてください。
+MAME では、`neocd.bin`・`sp-s2.sp1`・`sm1.sm1`・`sfix.sfix`・`neo-epo.bin`・`neo-po.bin` に、チェックサムの警告が出ます（`kizuna4p` では `sp-45.sp1`・`japan-j3.bin` にも出ます）。本物と中身が違うためで、そのまま動きます。ほかのファイルの警告や「NOT FOUND」が出る時は、ゲームの ROM の不足や違いか、BIOS の置き場所を確かめてください。
 
 ## 出来る事
 **ネオジオ CD**
@@ -100,6 +102,7 @@ MAME では、`neocd.bin`・`sp-s2.sp1`・`sm1.sm1`・`sfix.sfix`・`neo-epo.bin
 - 保存データのコピーは、エミュレーターを終了してから、次の物を別の場所へ写します。
   - MAME：`nvram` フォルダと、`-memc` に書いたカードのファイル。
   - FBNeo：RetroArch のセーブのフォルダの中の `fbneo` フォルダ（メモリーカードは `.memcard`、バックアップ RAM は `.fs`）。
+- 前の版で作ったステートセーブ（エミュレーターの途中保存）は、版を替えたら使わないでください。版によって BIOS の中の番地が変わるので、読み込むと正しく動かないおそれがあります。ゲームの中でのセーブは、そのまま使えます。
 - 壊れているかもしれない保存データは、写した物で試してください。別のデータが一緒に消えるおそれがあります。
 - ゲームと本物の BIOS は入っていません。
 - SNK の公式の製品ではありません。
@@ -121,7 +124,11 @@ python3 tests/check_build.py out
 - ネオジオ CD：`tools/cd/all.py`
 - MVS：`tools/regress_mvs.py`
 - AES：`tools/regress_aes.py`
-- NeoCD・FBNeo：`tools/regress_libretro.py`
+- NeoCD・FBNeo・Geolith：`tools/regress_libretro.py`
+
+BIOS の機能を 1 つずつ調べるテストもあります。自作の小さなプログラムを MAME で動かすので、ゲームは要りません（MAME の場所の設定と、組み立ての道具、先に作った BIOS は要ります）。
+- `python tests/run_tests.py`：MVS・AES・CD を合わせて 330 項目。1 分ほどで終わります。
+- `python tests/mutate.py`：BIOS をわざと 1 か所だけ壊した版を約 240 種類作り、上のテストが気付くかを調べます。BIOS かテストを変えた時に使います。
 
 ## 参考にした資料
 [NeoGeo Development Wiki](https://wiki.neogeodev.org/)
@@ -141,6 +148,10 @@ python3 tests/check_build.py out
 - MVS 版 v1.3：設定画面、メモリーカード、時計を足した。ゲーム中にカードの保存や読み込みが失敗した時の案内と、消すデータを選ぶ画面も足した。
 - AES 版 v1.2：メモリーカードの管理画面と、ゲーム中にカードの保存や読み込みが失敗した時の画面を足した。未使用のカードへの最初の保存が残らない事がある不具合（`gpilots`・`maglord` で確認）を直した。未使用のカードは、確認の画面を出してから初期化するように変えた。
 - ネオジオ CD 版 v1.4：一部のエミュレーターで、A・B・C を押したままスタートを押した後などに、読み込み中の画面の絵が崩れる不具合を直した。FBNeo で、月華の剣士の 2 本のボタンが効かず、キャラクターを選ぶ画面から進めない不具合も直した。
+- ネオジオ CD 版 v1.5・MVS 版 v1.4・AES 版 v1.3：天外魔境 真伝が、対戦の途中で動かなくなる事がある不具合を直した。ゲームが使う BIOS の乱数の表を替えたので、対戦相手の選ばれ方などが前の版と変わるゲームがある。餓狼伝説が、始まる時に作業用メモリーの一部を書き換える問題も直した。
+- ネオジオ CD 版 v1.5：MAME で、1 回だけ再生する曲が約 6 秒長く鳴る事がある不具合を直した。
+- MVS 版 v1.4・AES 版 v1.3：BIOS の空きの場所を本物と同じにした（ワールドヒーローズなど、空きの場所まで読むゲームのため）。
+- MVS 版 v1.4：Geolith で地域を日本・アジアにすると、どのゲームも起動しない問題を直した。MAME の `kizuna4p` も、ZIP を置くだけで起動するようにした。
 
 ## English
 A compatible BIOS (68000 and Z80 assembly) for running Neo Geo CD, MVS (arcade) and AES (home cartridge) games in emulators.
@@ -148,10 +159,10 @@ A compatible BIOS (68000 and Z80 assembly) for running Neo Geo CD, MVS (arcade) 
 The behavior of the original BIOS was analyzed and new code was written. No code, font, sound, logo or graphics data was copied from the original BIOS, and no code from NeopenBIOS, OpenNCD or Universe BIOS is included. For compatibility with games, the calling conventions, addresses and table values follow the original, so some values are identical. See `似ている処理.md` (in Japanese). Generative AI was used to create the code, graphics, sound and documents.
 
 **How to use with MAME (tested with 0.276; 1 CD, 10 MVS and 19 AES games also tested with 0.289)**
-1. Download the ZIP for your system: [Neo Geo CD v1.4](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/cd-v1.4), [MVS v1.3](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/mvs-v1.3) or [AES v1.2](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/aes-v1.2). ("Source code" does not contain the built BIOS.)
+1. Download the ZIP for your system: [Neo Geo CD v1.5](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/cd-v1.5), [MVS v1.4](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/mvs-v1.4) or [AES v1.3](https://github.com/gamecenter-wasabi/neogeo-compat-bios/releases/tag/aes-v1.3). ("Source code" does not contain the built BIOS.)
 2. If your MAME `roms` folder already has `neocdz.zip`, `neogeo.zip` or `aes.zip` (or a folder with that name), move it somewhere else first. Then put the downloaded ZIP in `roms` without extracting it.
 3. Neo Geo CD: run `mame neocdz -cdrom "disc.chd"`. (`neocdz` is the CDZ model.)
-4. MVS: put your game ZIP files in `roms` and run, for example, `mame kof98`. If you have selected another BIOS before, add `-bios euro`. Always add it for `minasan`, `bakatono` and `janshin`. For `kizuna4p`, extract `sp-s2.sp1` from `neogeo.zip`, rename it to `japan-j3.bin`, put it in `roms/neogeo`, and run `mame kizuna4p -bios japan`.
+4. MVS: put your game ZIP files in `roms` and run, for example, `mame kof98`. If you have selected another BIOS before, add `-bios euro`. Always add it for `minasan`, `bakatono` and `janshin`. Run `kizuna4p` without `-bios`.
 5. AES: put your game ZIP files in `roms` (the same files as MVS) and run, for example, `mame aes kof98 -bios asia`. Use `-bios japan` for the Japanese version.
 6. Memory card (MVS and AES): add `-memc "card.neo"` to insert a card (MAME creates the file if it does not exist). `irrmaze`, `kizuna4p` and `popbounc` do not start with a card inserted; the same happens with the original BIOS.
 
@@ -159,19 +170,20 @@ The behavior of the original BIOS was analyzed and new code was written. No code
 
 Put the ZIP, without extracting it, in the location listed for each core. `system` is RetroArch's BIOS folder. Create the folders if they do not exist.
 - NeoCD core: `system/neocd/neocdz.zip`. Games: `.chd` or `.cue`.
-- FBNeo core, MVS and AES: `system/fbneo/patched/neogeo.zip` (also for AES; `aes.zip` is for MAME). For AES, set the core option "Neo-Geo mode" to `AES_EUR` (AES Europe/Asia) or `AES_JAP` (AES Japan). With any other value, games run as MVS.
+- FBNeo core, MVS and AES: `system/fbneo/patched/neogeo.zip` (also for AES; FBNeo does not use `aes.zip`). For AES, set the core option "Neo-Geo mode" to `AES_EUR` (AES Europe/Asia) or `AES_JAP` (AES Japan). With any other value, games run as MVS.
 - FBNeo core, Neo Geo CD: `system/fbneo/patched/neocdz.zip`. Games: `.chd` or `.cue`, in a folder named `neocd`.
 - Geolith core, Neo Geo CD: `system/neocdz.zip` (use v1.4 or later; the loading screen is garbled with v1.3 and earlier). Tested with `.chd` games.
+- Geolith core, cartridge games (`.neo`): put `aes.zip` (AES) or `neogeo.zip` (MVS) in `system`. Games run as AES by default, which needs `aes.zip`. For MVS, set the core option "System Type" to "Neo Geo MVS (Arcade)" (`mvs` in the settings file) and restart the game. In MVS mode the BIOS is the same for every region setting.
 - Keep the FBNeo option "Allow patched romsets" enabled (this is the default).
 - To use memory cards in FBNeo, set the core option "Memory card mode" to `per-game` (one card for each game) or `shared` (one card for all games). The default is `disabled` (no card).
 - FB Alpha, FB Alpha 2012, FB Alpha 2012 Neo Geo and MAME 2003-Plus cores: put `neogeo.zip` in the same folder as your game ZIP files. For AES, set "Force Neo Geo mode" (FB Alpha) or "Neo Geo Mode" (FB Alpha 2012 Neo Geo) to `AES`, or "Specify Neo Geo BIOS" to `asia-aes` (MAME 2003-Plus). Use FB Alpha 2012 for MVS only; its AES setting had no effect in our tests. MAME 2003-Plus needs game ZIP files made for that core; if they contain an original BIOS, that BIOS is used instead. FBNeo is recommended for new setups.
 
-The ZIP files also contain our own versions of the other system ROMs (`000-lo.lo` in all of them, `sfix.sfix` in `neogeo.zip`), so you only need to provide the games. `neogeo.zip` also has copies of the same files under other names that FBNeo and older cores look for. MAME warns about wrong checksums for `neocd.bin` (Neo Geo CD) and for `sp-s2.sp1`, `sm1.sm1` and `sfix.sfix` (MVS), and for `neo-epo.bin` and `neo-po.bin` (AES), but the games still run. If you see warnings about other files, check your game ROMs and the location of the BIOS ZIP.
+The ZIP files also contain our own versions of the other system ROMs (`000-lo.lo` in all of them, `sfix.sfix` in `neogeo.zip`), so you only need to provide the games. `neogeo.zip` also has copies of the same files under other names that FBNeo, Geolith and older cores look for (only `sp-45.sp1` is larger: the same data repeated four times, 512 KB). MAME warns about wrong checksums for `neocd.bin` (Neo Geo CD) and for `sp-s2.sp1`, `sm1.sm1` and `sfix.sfix` (MVS), and for `neo-epo.bin` and `neo-po.bin` (AES), and for `sp-45.sp1` or `japan-j3.bin` with `kizuna4p`, but the games still run. If you see warnings about other files, check your game ROMs and the location of the BIOS ZIP.
 
 **Notes**
 - For emulators only.
 - In MAME 0.276, startup was confirmed for 73 Neo Geo CD discs, 278 MVS sets and 229 AES games (all but one MVS set with scripted input). The 73 discs were also tested with NeoCD, FBNeo and Geolith, and 267 games each for MVS and AES were run in FBNeo (in AES mode, `kf2k3bla` and `kf2k3pl` stay black with the original BIOS too). Only startup and early gameplay were checked; `kof98` (MVS and AES) is the only game confirmed to the ending. Please back up your save data.
-- To back up your saves, close the emulator first, then copy the `nvram` folder and your card files (MAME), or the `fbneo` folder inside RetroArch's save folder (FBNeo; `.memcard` files are memory cards and `.fs` files are backup RAM). If a save file may be damaged, try it on a copy, because other data could be erased as well.
+- To back up your saves, close the emulator first, then copy the `nvram` folder and your card files (MAME), or the `fbneo` folder inside RetroArch's save folder (FBNeo; `.memcard` files are memory cards and `.fs` files are backup RAM). If a save file may be damaged, try it on a copy, because other data could be erased as well. Do not load save states made with another version of this BIOS: addresses inside the BIOS differ between versions, so they may not work correctly. Normal in-game saves are not affected.
 - Saving to the backup RAM works on the CD system and the MVS, and saving to a memory card works on the MVS and the AES. On the CD system, backup RAM that has never been used is formatted without asking; existing data is not erased. During a game, holding A+B+C and pressing Select returns to the title, and holding A+B+C and pressing Start opens the CD player. Emulators cannot tell whether a disc is an original pressing, so this BIOS always treats it as one. On the MVS, backup RAM data for 8 games can be kept, and from the 9th game on, the last slot is replaced.
 - CD player: it appears when you insert a music CD, or when you hold A+B+C and press Start during a game. Move the hand with the D-pad and press A. With a game disc, START (or the Start button) reloads the disc and starts the game. MEMORY opens the save data manager (format, list, delete, user name).
 - MVS service menu: press the test button during a game. In MAME, this is the "Service Mode" key (F2 by default); you can also start with the DIP switch "Setting Mode" on. In FBNeo, hold Start for about 2 seconds (with the core option "Diagnostic Input" set to `Hold Start`, the default). It has hardware tests, cabinet and game settings, coin and play statistics, the clock and a 4-digit code number. Use up/down and A to select, and C to go back. In the hardware test, press Start to go to the next screen (hold it in the input test). Opening the menu ends the current game, and EXIT restarts it. In the "BACKUP MEMORY" screen of the hardware test, holding A+B+C for about 1 second erases the settings, the statistics and the backup RAM saves of all games. In FBNeo, the sound test shows "NO SOUND ROM ON THIS BOARD" with the default settings; set the core option "BIOS" to "MVS Asia/Europe ver. 5 (1 slot)" to use it.

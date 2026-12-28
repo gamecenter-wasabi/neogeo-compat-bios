@@ -85,11 +85,12 @@
 
     /* この BIOS だけが使う変数。73 本の記録で、$10FB00〜$10FBFF に書くのは全体を消す 1 本だけだった。 */
     .equ CD_PEND,0x10fb00           /* 1＝CD_TX の命令をまだ送っていない */
+    .equ CD_TAIL,0x10fb6f           /* 命令を送った後の、残りの通信の回数。0 になるまで、cdda_tick は CD の割り込みを止めない。返事の検査の値が合わなくても、送り終われば数える */
     .equ CD_LOAD,0x10fb01           /* 1＝ファイルを読み込んでいる間 */
     .equ CD_TX,0x10fb02             /* 送る命令（4 ビットずつ 10 個） */
     .equ CD_RX,0x10fb0c             /* 正しく受け取った最後の返事（同じ形） */
     .equ CD_TMP,0x10fb16            /* 受け取り中の返事 */
-    .equ CD_SEQ,0x10fb20            /* 通信が成功した回数 */
+    .equ CD_SEQ,0x10fb20            /* 検査の値が合った返事を受け取った回数 */
     .equ CD_TICK,0x10fb22           /* 通信の割り込みの回数。75 で 1 秒 */
     .equ CD_LBA,0x10fb28            /* 読み始める位置（セクター番号）。1 セクター読むごとに 1 進む */
     .equ CD_ASK,0x10fb2c            /* 読み込み中にドライブへ聞く内容の順番（下位 2 ビット） */
@@ -222,15 +223,9 @@
     ABS_JMP start_game              /* 582 */
     ABS_JMP nothing                 /* 588 */
 
-    /* $2000〜$41FF は tables.py が角度・距離・正弦の表を入れる。 */
+    /* $2000〜$42FF は、組み立てた後に tables.py が表を入れる（角度・距離・正弦と、$4200 から乱数の表） */
     .org 0x2000,0xff
-    .org 0x4200,0xff
-    /* 73 と 41 を使った独自の式で作る 256 個の値（乱数の表） */
-    .set i,0
-    .rept 256
-    .byte ((73*i+41)&255)
-    .set i,i+1
-    .endr
+    .org 0x4300,0xff
     .include "mess_out.s"           /* MESS_OUT（MVS 版と共有） */
 
     /* 処理の本体。番地が決められている表より後ろに置く。 */
@@ -407,6 +402,10 @@ enter_user:
     bsr clear_data_regs
     move.b REQ,%d0
     lea 0x108000,%a5                /* 公開資料の BIOS の作業 RAM の基準 */
+    /* 餓狼伝説は、A4 を決めないうちに clr.b $1F(a4) を行う。前の処理の値が残っていると、ゲームの作業 RAM が変わるので、
+       A4 には BIOS の ROM の中の番地を入れておく。(a4) からの差で届く範囲（前後 32 KiB）も、全部 ROM の中。
+       本物も、デモへ渡す時の A4 は、作業 RAM の外を指す（MVS・AES・CD で測った）。 */
+    lea 0xc10000,%a4
     jmp 0x122
 /* ゲームの処理を呼ぶ直前に、D0〜D7 を 0 にする。上位のビットに前の値が残ると動きが変わるゲームがある。 */
 clear_data_regs:
@@ -724,6 +723,15 @@ irq_drive:
     bsr drive_high
     bne 9f
     dbra %d2,4b
+    /* MAME 0.276 では、命令を送った直後に通信を止めると、命令の実行が次の通信まで遅れる事がある。
+       命令を送り終えたら、さらに 2 回通信する。続けて命令を送った時は、数え直す（1 回でも直った。通信の失敗に備えて 1 回足した） */
+    moveq #2,%d2
+    tst.b CD_PEND
+    bne 5f
+    move.b CD_TAIL,%d2
+    beq 5f
+    subq.b #1,%d2
+5:  move.b %d2,CD_TAIL
     bsr cd_idle_packet            /* 命令は 1 回だけ送り、次からは「状態を聞く」に戻す */
     clr.b CD_PEND                   /* cd_idle_packet が印を立てるので、その後で消す */
 9:  movem.l (%sp)+,%d0-%d4/%a0-%a3
@@ -2115,6 +2123,8 @@ cdda_tick:
     move.b #1,AU_READY            /* 0 にすると、その 2〜3 フレームに押されたスタートを受け付けない */
     rts
 8:  tst.b CD_PEND
+    bne 9f
+    tst.b CD_TAIL                   /* 送った直後に止めると、次に通信するまで命令が実行されない（曲の停止が約 6 秒遅れた） */
     bne 9f
     move.b #0,CD_IRQ                /* 通信する事が無い間は、割り込みでゲームを遅くしない */
 9:  rts

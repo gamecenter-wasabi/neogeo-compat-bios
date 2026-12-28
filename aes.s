@@ -136,14 +136,23 @@
     ABS_JMP mess_out
     ABS_JMP controller_setup
 
-    .org 0x4da,0xff
+    ABS_JMP nothing
 
+    .org 0x500,0xff
+    /* $C11000 まで空ける。.org で一度に 32 KiB より先へ進めると、GNU as が、後ろの分岐の表（.word 番地-番地）を
+       遠すぎると誤って判断し、余計な命令を足す。大きさを固定の数で書くと起きない。 */
+    .fill 0x11000-0x500,1,0xff
+
+
+/* 処理は、全部ここから後ろに置く。$C00500〜$C01FFF と $C04300〜$C10FFF は、本物と同じ空き（$FF）のままにする。
+   表の範囲を越えた所まで読むゲームがあり（ティンクルスタースプライツは $C04300、ワールドヒーローズは $C04200〜$C081FF）、
+   そこにプログラムを置くと、動きの速さなどが本物と変わる。 */
+
+/* 業務用だけの機能の入口。何もしないで戻る。 */
 nothing:
 credit_check:
 credit_down:
     rts
-
-    .org 0x800,0xff
 
 /* 電源投入時の処理。
    RAM を消す間はサブルーチンを呼ばない。 */
@@ -336,6 +345,10 @@ user_ready:
 
     movea.l #STACK,%sp
     lea STACK,%a5
+    /* 餓狼伝説は、A4 を決めないうちに clr.b $1F(a4) を行う。前の処理の値が残っていると、ゲームの作業 RAM が変わるので、
+       A4 には BIOS の ROM の中の番地を入れておく。(a4) からの差で届く範囲（前後 32 KiB）も、全部 ROM の中。
+       本物も、デモへ渡す時の A4 は、作業 RAM の外を指す（MVS・AES・CD で測った）。 */
+    lea 0xc10000,%a4
 
     move.b REQ,%d0
     move.b %d0,WD
@@ -596,31 +609,14 @@ idle_loop:
     .include "clear.s"
     .include "pads.s"
 
-    /* $2000〜$41FF は空けておく。組み立てた後に、tables.py がゲームの使う角度・距離・正弦の表を書き込む。 */
-
-    .org 0x2000,0xff
-
-    .org 0x4200,0xff
-
-    /* MVS 版と CD 版で使っている独自の数の表。 */
-
-    .set i,0
-
-    .rept 256
-    .byte ((73*i+41)&255)
-    .set i,i+1
-    .endr
-
-    .org 0x4300,0xff
-
     .include "mess_out.s"
-
-    .org 0x5000,0xff
 
     .include "card.s"
 
     .include "aes_splash.s"
     .include "aes_memory.s"
     .include "card_ask.s"
+
+    /* $2000〜$42FF は、組み立てた後に、tables.py がゲームの使う表を書き込む（角度・距離・正弦と、$4200 から乱数の表）。 */
 
     .org 0x20000,0xff
