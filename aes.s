@@ -469,6 +469,7 @@ player_start:
     move.b %d1,START_FLAG
 
     bsr.w clear_data_regs
+    move.b START_FLAG,%d0           /* 本物と同じく、D0 に始めたい人（上位は 0）、A5 に $10F300 を入れて呼ぶ */
     lea STACK,%a5
 
     jsr 0x128

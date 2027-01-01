@@ -5,6 +5,7 @@
 使い方：python run_libretro.py コアの.dll BIOS のフォルダ ゲームのファイル フレームの数 出力のフォルダ
         [--shots 300,600] [--every 120] [--set 名前=値 …] [--keys 1200:Start,1560:B] [--mash 1560] [--ram 600] [--wav] [--log]
 ・--every：この間隔ごとにも画面を残す。--set：コアの設定。--keys：そのフレームから 8 フレームだけ押すボタン。2400:B:90 のように書くと、90 フレーム押し続ける。
+・--keys2：2P のボタン。書き方は --keys と同じ。書かなければ、2P は何も押さない。
 ・--mash：このフレームから、約 1 秒ごとに B（ネオジオの A ボタン）を 8 フレームずつ押す。
 ・--ram 600,900：そのフレームのメインメモリーを ramフレーム.bin に残す（コアが見せている物を、そのままの並びで）。
 ・--wav：コアが出した音を sound.wav に残す（16 ビットのステレオ。速さはコアが答えた値）。
@@ -32,6 +33,7 @@ ap.add_argument("frames", type=int), ap.add_argument("out")
 ap.add_argument("--shots", default=""), ap.add_argument("--every", type=int, default=0)
 ap.add_argument("--set", action="append", default=[]), ap.add_argument("--keys", default="")
 ap.add_argument("--ram", default=""), ap.add_argument("--mash", type=int, default=0), ap.add_argument("--log", action="store_true"), ap.add_argument("--wav", action="store_true")
+ap.add_argument("--keys2", default="")
 ap.add_argument("--sram-in"), ap.add_argument("--sram-out"), ap.add_argument("--defaults", action="store_true")
 arg = ap.parse_args()
 
@@ -46,10 +48,11 @@ save_dir = str(out).encode()
 content = str(pathlib.Path(arg.content).resolve()).encode()
 
 # 決めた時刻に押すボタンの集まり（フレーム、パッドの番号）
-held = set()
-for item in filter(None, arg.keys.split(",")):
-    at, name, *long = item.split(":")                       # long＝押し続けるフレームの数（書かない時は HOLD）
-    held |= {(int(at) + n, PAD[name]) for n in range(int(long[0]) if long else HOLD)}
+held = (set(), set())                                       # 1P と 2P
+for side, keys in zip(held, (arg.keys, arg.keys2)):
+    for item in filter(None, keys.split(",")):
+        at, name, *long = item.split(":")                   # long＝押し続けるフレームの数（書かない時は HOLD）
+        side.update((int(at) + n, PAD[name]) for n in range(int(long[0]) if long else HOLD))
 
 
 class Variable(C.Structure):
@@ -78,8 +81,12 @@ now = {"frame": 0, "format": 0, "image": None, "logs": [], "asked": {}}
 
 @LOG
 def on_log(_level, text, *values):
-    """コアのログを受け取る。書式の %s などは、C の関数に渡して文字列にする。"""
-    if not text:
+    """コアのログを受け取る。書式の %s などは、C の関数に渡して文字列にする。
+
+    動き始めた後（frame が 1 以上）のログは、--log の時だけ残す。同じ行を出し続けるゲーム（本物の BIOS で動かした ironclad）で、
+    1 分に約 2GB ずつメモリーを使い、パソコンの空きが無くなったため。読み込みに失敗した時に見せるログは、動き始める前の分なので残る。
+    """
+    if not text or (now["frame"] and not arg.log):
         return
     buf = C.create_string_buffer(2048)
     C.cdll.msvcrt._snprintf(buf, 2047, text, *(C.c_void_p(v) for v in values))
@@ -135,12 +142,12 @@ def on_video(data, width, height, pitch):
 
 @INPUT
 def on_input(port, device, _index, button):
-    if port or (device & 0xff) != 1:                        # 1P のパッドだけ
+    if port > 1 or (device & 0xff) != 1:                    # 1P と 2P のパッドだけ
         return 0
     f = now["frame"]
-    if arg.mash and f >= arg.mash and f % 60 < HOLD and button == PAD["B"]:
+    if not port and arg.mash and f >= arg.mash and f % 60 < HOLD and button == PAD["B"]:
         return 1
-    return int((f, button) in held)
+    return int((f, button) in held[port])
 
 
 sound = []                                                  # --wav の時だけ、コアが渡した音を順にためる

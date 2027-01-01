@@ -27,7 +27,9 @@ ROMS = place("mvs_roms")                         # ゲームの ROM（読むだ�
 HERE = Path(__file__).resolve().parent
 LIST = HERE.parent / "regress" / "sets.txt"      # テストするセットの一覧（1 行に 1 つ）
 FRAMES = (300, 700, 1100, 1700, 2300)            # regress_shots.lua が画面を保存するフレーム
-SECONDS = 40                                     # エミュレーターの中の秒数。2300 フレーム（約 39 秒）より少し長く
+SECONDS = int(os.environ.get("NEOGEO_SECONDS", "40"))   # エミュレーターの中の秒数。2300 フレーム（約 39 秒）より少し長く。本物の BIOS は、起動の途中で
+                                                 # 基板を 1 度起動し直すセットがあり、40 秒では最後の画面に届かないので、50 にする
+BIOS = os.environ.get("NEOGEO_MVS_BIOS", "euro") # MAME の -bios。euro＝sp-s2.sp1（自作では米国版）、japan＝vs-bios.rom（日本版）
 JOBS = int(os.environ.get("NEOGEO_JOBS", "9"))   # 同時に動かす数
 
 
@@ -42,7 +44,7 @@ def run_one(version, game):
             old.unlink()
     dirs = [x for k in ("cfg", "nvram", "state", "snapshot", "diff", "input", "comment")
             for x in (f"-{k}_directory", "snap" if k == "snapshot" else k)]
-    cmd = [str(MAME), game, "-bios", "euro", "-rompath", f"{ROOT}/bios/{version};{ROMS}",
+    cmd = [str(MAME), game, "-bios", BIOS, "-rompath", f"{ROOT}/bios/{version};{ROMS}",
            "-noreadconfig", "-nowriteconfig", "-noplugins", "-window", "-video", "none", "-sound", "none",
            "-skip_gameinfo", "-nothrottle", "-seconds_to_run", str(SECONDS), *dirs,
            "-autoboot_delay", "0", "-autoboot_script", str(HERE / "regress_shots.lua")]

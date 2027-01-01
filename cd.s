@@ -83,7 +83,8 @@
     .equ UP_SRC,0x10fef8
     .equ UP_SIZE,0x10fefc
 
-    /* この BIOS だけが使う変数。73 本の記録で、$10FB00〜$10FBFF に書くのは全体を消す 1 本だけだった。 */
+    /* この BIOS だけが使う変数。73 本の記録で、$10FB00〜$10FBFF に書くのは全体を消す 1 本だけだった。
+       $10FB80〜$10FBE3 は、保存・読み込みの失敗の案内の画面が使う（card_ask.s の CE_VARS）。 */
     .equ CD_PEND,0x10fb00           /* 1＝CD_TX の命令をまだ送っていない */
     .equ CD_TAIL,0x10fb6f           /* 命令を送った後の、残りの通信の回数。0 になるまで、cdda_tick は CD の割り込みを止めない。返事の検査の値が合わなくても、送り終われば数える */
     .equ CD_LOAD,0x10fb01           /* 1＝ファイルを読み込んでいる間 */
@@ -103,11 +104,13 @@
     .equ AU_VEC,0x10fb24            /* 「待つ」命令の間に預かる、ゲームの垂直帰線のベクター。0＝預かっていない */
     .equ AU_KEEP,0x10fb66           /* 0 以外＝鳴っている途中で止めた事がある。再開しても、曲の残り時間（AU_LEFT）を入れ直さない。
                                        新しい曲を始める時と、ゲームを始める時に 0 に戻す */
+    .equ AU_LOCK,0x10fb67           /* 0 以外＝ゲームが呼んだ CD-DA の命令を処理している間。cdda_tick と irq_drive は、何もせずに次の回を待つ */
     .equ AU_FIRST,0x10fb3c          /* 0＝ゲームが始まってから、CD-DA の命令がまだ来ていない */
     .equ SP_ON,0x10fb3e             /* 1＝起動画面を動かしている間 */
     .equ UP_BUSY,0x10fb3f           /* 1＝ゲームが呼んだ UPLOAD の転送中 */
     .equ LD_ON,0x10fb3d             /* 1＝ローディング画面を出している間（loading.s） */
     .equ TOC_LAST,0x10fb38          /* 最後のトラック（BCD） */
+    .equ TOC_OK,TOC+2               /* 1＝一覧を全部読めた。0＝途中で返事が来なかった曲がある（使い回さない） */
     .equ TOC_DATA,0x10fb6c          /* 1＝1 曲目がデータ（ゲームのディスク）、0＝音楽 CD */
     .equ PL_ON,0x10fb6d             /* 1＝CD プレーヤーの画面（player.s）。ドライブに今の位置を聞き続ける。2＝位置と、曲の番号を交互に聞く */
     .equ PL_WANT,0x10fb6e           /* 0 以外＝起動し直した後、ゲームを始めずに CD プレーヤーへ行く */
@@ -191,7 +194,7 @@
     ABS_JMP nothing                 /* 45C */
     ABS_JMP nothing                 /* 462 */
     ABS_JMP card                    /* 468 */
-    ABS_JMP card_error              /* 46E */
+    ABS_JMP ce_card_error           /* 46E：カードの失敗の後始末（card_ask.s） */
     .rept 13
     ABS_JMP nothing
     .endr
@@ -205,6 +208,9 @@
     ABS_JMP irq_cd3                 /* 4E6 */
     ABS_JMP irq_drive               /* 4EC */
     ABS_JMP irq_sector              /* 4F2 */
+    .rept 7
+    ABS_JMP nothing                 /* 4F8〜51C：本物でも何もしない */
+    .endr
     .org 0x522,0xff
     .rept 5
     ABS_JMP trap_return             /* 522〜53A：TRAP 命令 */
@@ -222,6 +228,10 @@
     ABS_JMP cdd_mode                /* 57C */
     ABS_JMP start_game              /* 582 */
     ABS_JMP nothing                 /* 588 */
+    /* 58E〜6FC：本物も、初めの 2 つのほかは何もしない。初めの 2 つは、電源を入れた後の処理に似ているが、役割は確認していない（呼ぶゲームは見つかっていない）。 */
+    .rept 62
+    ABS_JMP nothing
+    .endr
 
     /* $2000〜$42FF は、組み立てた後に tables.py が表を入れる（角度・距離・正弦と、$4200 から乱数の表） */
     .org 0x2000,0xff
@@ -237,9 +247,23 @@ reset:
 reset_player:                       /* ゲーム中の A+B+C+スタートと、ゲームが $C0055E を呼んだ時：起動画面を出さず、CD プレーヤーへ */
     moveq #-1,%d7
     bra 1f
-reset_quick:                        /* 案内の画面と CD プレーヤーから起動し直す時：起動画面を出さない */
+reset_quick:                        /* 案内の画面から起動し直す時：起動画面を出さない */
     moveq #0,%d7
+    bra 1f
+/* CD プレーヤーのスタートから起動し直す時：起動画面を出さない。曲の一覧が全部読めていれば、使い回せるように、
+   最後の曲の番号と TOC_DATA を、作業 RAM を消しても残る一覧の 0 番目（曲の番号は 1 からなので使っていない）に移す。
+   ほかの入り口では 0 番目を 0 にして、必ず全部読み直す。ゲームが一覧を書き換えている事があるため。 */
+reset_same_disc:
+    move.w #0x2700,%sr
+    moveq #0,%d7
+    tst.b TOC_OK
+    beq 1f
+    move.b TOC_LAST,TOC
+    move.b TOC_DATA,TOC+1
+    bra 2f
 1:  move.w #0x2700,%sr
+    clr.b TOC
+2:
     movea.l #STACK,%sp
     move.b #0,WD
     VEC_BIOS
@@ -304,8 +328,10 @@ reset_quick:                        /* 案内の画面と CD プレーヤーか�
     moveq #2,%d0                    /* 命令が送られて、返事が来るまで（通信 2 回分） */
     bsr cd_wait_seq
 1:
+    bsr toc_same                    /* CD プレーヤーから、同じディスクのまま来た時は、残っている一覧を使う */
+    beq 1f
     bsr toc_read                    /* 起動画面の裏で読む。画面の長さが曲の数で変わらないようにするため */
-    jsr splash_end
+1:  jsr splash_end
     /* 本物は、起動画面の処理に使った値がゲームの作業 RAM に残ったまま、ゲームを読み込む。
        戦国伝承は $100080 の語を初期化せずにデモの番号として使うので、本物が残す値（記録した値は $0081）と同じにする。
        0 のままだと、交互に流れる 2 種類のデモの順番が逆になる。起動画面を省く再起動でも、同じ値にそろえる。 */
@@ -328,6 +354,8 @@ reset_quick:                        /* 案内の画面と CD プレーヤーか�
 start_game:
     move.w #0x2700,%sr
     movea.l #STACK,%sp
+    clr.b AU_LOCK                   /* CD-DA の命令の処理の途中で、割り込みからここへ来た時のために消す。残ると、通信が止まったままになる */
+    bsr vector_release              /* ゲームから来た時に預かっていれば、先に戻す（理由は sys_return）。電源投入の時は 0 で、何もしない */
     VEC_BIOS
     bsr sprites_clear
     bsr fix_clear
@@ -342,7 +370,6 @@ start_game:
     clr.b AU_STATE
     clr.b AU_KEEP
     clr.b AU_FIRST
-    clr.l AU_VEC
     move.b #1,AU_READY
     /* CD-DA の命令を Z80 から受け取る場所。見出しの $107（ビット 7 を除く）が 0・1 なら Z80 の $FEF8、
        2 以上なら $13A の語が番地。0 なら使わない。 */
@@ -422,6 +449,12 @@ clear_data_regs:
 sys_return:
     move.w #0x2700,%sr
     movea.l #STACK,%sp
+    /* 「待つ」命令の曲が鳴り始める前にここへ来た時は、預かったゲームの垂直帰線のベクターを先に戻す。
+       BIOS のベクターへ切り替えた後に曲が鳴り始めると、cdda_tick が戻そうとする値は、エミュレーターによっては
+       ゲームの RAM に届かない（MAME では届き、NeoCD では届かなかった）。届かないと、次の題名の画面で
+       ゲームの垂直帰線の処理が 1 回も呼ばれずに止まる（Karnov's Revenge のゲームオーバーの後）。 */
+    clr.b AU_LOCK                   /* 理由は start_game と同じ */
+    bsr vector_release
     VEC_BIOS
     bclr #7,SYSMODE
     move.w #0x4000,LSPCMODE         /* タイマー割り込みを止める */
@@ -651,6 +684,8 @@ start_check:
     beq 9f
     move.b %d1,START_FLAG
     bsr clear_data_regs
+    move.b START_FLAG,%d0           /* 本物と同じく、D0 に始めたい人（上位は 0）、A5 に $108000 を入れて呼ぶ。A5 は sys_io が戻す */
+    lea 0x108000,%a5
     jsr 0x128
 9:  rts
     .include "pads.s"
@@ -683,6 +718,8 @@ irq_drive:
     move.b #0x10,CD_ACK
     movem.l %d0-%d4/%a0-%a3,-(%sp)
     addq.w #1,CD_TICK
+    tst.b AU_LOCK                   /* CD_TX を書いている途中かもしれない。この回は通信せず、次の回に送る */
+    bne 9f
     lea DRV_IN,%a1
     lea DRV_CTL,%a2
     btst #4,(%a1)
@@ -830,11 +867,14 @@ cd_idle_packet:
 1:  swap %d1                        /* 引数の 2 桁目が種類（toc_query と同じ形） */
     moveq #2,%d0
 /* D0＝命令の番号、D1 の下位 24 ビット＝引数（4 ビットが 6 個）を CD_TX に入れる。D0・D1・A0 を壊す。
-   割り込みの中と外の両方から呼ぶので、書いている間は割り込みを止める。 */
+   割り込みの中と外の両方から呼ぶので、書いている間は割り込みを止める。ユーザーモードでは止められないが、
+   その時に来るのは cdda_command からだけで、AU_LOCK が立っている間は irq_drive が CD_TX を使わない。 */
 cd_send:
     move.w %sr,-(%sp)
+    btst #5,(%sp)                   /* SR のビット 13：1＝スーパーバイザーモード */
+    beq 1f
     ori.w #0x0700,%sr
-    move.l %d2,-(%sp)
+1:  move.l %d2,-(%sp)
     lea CD_TX,%a0
     move.b %d0,(%a0)
     clr.b 1(%a0)
@@ -852,10 +892,16 @@ cd_send:
     move.b %d0,(%a0)
     move.b #1,CD_PEND
     move.l (%sp)+,%d2
+    btst #5,(%sp)
+    beq 1f
     move.w (%sp)+,%sr
     rts
+1:  addq.l #2,%sp
+    rts
 /* 通信が D0 回成功するまで待つ。通信の割り込みが 150 回（2 秒分）来ても成功しない時は、やめる。
-   時間は通信の割り込みの回数で数えるので、割り込みそのものが来なくなると終わらない。D0・D1 を壊す。 */
+   時間は通信の割り込みの回数で数えるので、割り込みそのものが来なくなると終わらない。D0・D1 を壊す。
+   回数は、同じ値になったかだけでなく、通り過ぎたか（引いた結果が負）も見る。ゲームの垂直帰線の処理が長いと、1 回見る間に
+   2 つ以上進む事があり、同じ値だけを待つと、次に同じ値になるまで約 14 分（65536 回）待ち続けるため。 */
 cd_wait_seq:
     add.w CD_SEQ,%d0
     move.w CD_TICK,%d1
@@ -863,16 +909,64 @@ cd_wait_seq:
 1:  move.b #0,WD
     cmp.w CD_SEQ,%d0
     beq 2f
+    bmi 2f
     cmp.w CD_TICK,%d1
-    bne 1b
+    beq 2f
+    bpl 1b
 2:  rts
 
+/* 覚えている一覧が、今入っているディスクの物かを調べる。最後のトラックの番号と全体の長さを聞いて比べる。
+   同じなら TOC_LAST と TOC_DATA を戻して Z=1、違う・返事が無い・覚えていない時は Z=0。 */
+toc_same:
+    tst.b TOC
+    beq 9f
+    moveq #4,%d3                    /* 種類 4：最初と最後のトラック */
+    moveq #0,%d4
+    bsr toc_query
+    bne 8f
+    move.b CD_RX+4,%d0
+    lsl.b #4,%d0
+    or.b CD_RX+5,%d0
+    cmp.b TOC,%d0
+    bne 8f
+    moveq #3,%d3                    /* 種類 3：全体の長さ */
+    moveq #0,%d4
+    bsr toc_query
+    bne 8f
+    moveq #0,%d0                    /* 最後のトラックの番号（BCD）を 2 進数にする */
+    move.b TOC,%d0
+    move.w %d0,%d1
+    andi.w #15,%d0
+    lsr.w #4,%d1
+    mulu #10,%d1
+    add.w %d1,%d0
+    lsl.w #2,%d0
+    lea TOC+4,%a1                   /* 全体の長さは、最後のトラックの次の行（1 行 4 バイト） */
+    adda.w %d0,%a1
+    lea CD_RX+2,%a0
+    moveq #2,%d1
+1:  move.b (%a0)+,%d0
+    lsl.b #4,%d0
+    or.b (%a0)+,%d0
+    tst.w %d1                       /* フレームの上位の 8 は、toc_store と同じように除く */
+    bne 2f
+    bclr #7,%d0
+2:  cmp.b (%a1)+,%d0
+    bne 8f
+    dbra %d1,1b
+    move.b TOC,TOC_LAST
+    move.b TOC+1,TOC_DATA
+    moveq #0,%d0
+    rts
+9:  moveq #1,%d0
+8:  rts
 /* 目次（トラックの数と、それぞれの開始位置）を読んで TOC に入れる。起動の時に 1 回呼ぶ。 */
 toc_read:
     moveq #4,%d3                    /* 種類 4：最初と最後のトラック */
     moveq #0,%d4
     clr.b TOC_LAST
     clr.b TOC_DATA
+    clr.b TOC_OK
     bsr toc_query
     bne 9f                          /* 返事が来ない時は、ディスクが無い物として扱う */
     move.b CD_RX+4,%d0
@@ -880,10 +974,14 @@ toc_read:
     or.b CD_RX+5,%d0
     move.b %d0,TOC_LAST
     beq 9f                          /* 0＝ディスクが無い */
+    move.b #1,TOC_OK                /* この後、返事が来ない曲が 1 つでもあれば 0 にする */
     lea TOC+4,%a2
     moveq #1,%d4                    /* 1 番のトラックから。D4 は BCD */
 1:  moveq #5,%d3                    /* 種類 5：トラックの開始位置 */
     bsr toc_query
+    beq 3f
+    clr.b TOC_OK                    /* 返事が来なかった */
+3:
     bsr toc_store
     cmp.b TOC_LAST,%d4
     beq 2f
@@ -896,6 +994,9 @@ toc_read:
 2:  moveq #3,%d3                    /* 種類 3：全体の長さ＝最後のトラックの終わり */
     moveq #0,%d4
     bsr toc_query
+    beq 3f
+    clr.b TOC_OK                    /* 返事が来なかった */
+3:
 /* CD_RX の分・秒・フレームを (A2)+ へ入れる。フレームの上位の 8 はデータトラックの印なので除く。 */
 toc_store:
     lea CD_RX+2,%a0
@@ -973,8 +1074,9 @@ cd_read:
     beq 4f
     cmp.w CD_LEFT,%d3
     bne 6f
-    cmp.w CD_TICK,%d4
-    bne 3b
+    cmp.w CD_TICK,%d4               /* 通り過ぎた時（負）も時間切れにする。理由は cd_wait_seq と同じ */
+    beq 1b
+    bpl 3b
     bra 1b
 6:  moveq #0,%d5                    /* 進んだので、数え直す */
     bra 2b
@@ -1751,16 +1853,23 @@ file_add:
     movea.l (%sp)+,%a0
     rts
 /* ゲームが呼ぶ（LOADFILE・LOADFILEX）。A0＝{0 で終わる名前, バンク 1 バイト, 偶数にそろえて転送先のロング}の一覧。
-   名前が空なら終わり。D0〜A6 と、割り込みの許可の状態を戻す。 */
+   名前が空なら終わり。D0〜A6 と、割り込みの許可の状態を戻す。
+   初めの名前が空の時（読む物が 1 つも無い時）は、本物と同じく何も変えずに戻る。先へ進むと、鳴っている曲を止めてしまう。
+   Galaxy Fight が、対戦の曲を鳴らしながら、この形で呼ぶ。 */
 loadfile:                           /* ローディング画面を出す */
+    tst.b (%a0)
+    beq loadfile_none
     move.b #1,LD_SHOW
     bra 1f
 loadfilex:                          /* 出さない */
+    tst.b (%a0)
+    beq loadfile_none
     clr.b LD_SHOW
 1:  movem.l %d0-%d7/%a0-%a6,-(%sp)
     move.w SYSMODE,-(%sp)
     move.w %sr,-(%sp)
     move.w #0x2700,%sr              /* ベクターと変数を切り替え終わるまで、割り込みを止める */
+    clr.b AU_LOCK                   /* 理由は start_game と同じ。残ると、読み込みが始まらない */
     bsr vector_release              /* ゲームのベクターを戻す。BIOS のベクターに切り替えた後では、$68 を読んでもゲームの値が見えない */
     move.w 0x10fdc2,-(%sp)
     move.b #1,0x10fdc2              /* 読み込みの間は、表示命令を実行しない */
@@ -1795,6 +1904,7 @@ loadfilex:                          /* 出さない */
     VEC_GAME
     move.w %d0,%sr                  /* 呼ばれた時の割り込みの許可に戻す */
     movem.l (%sp)+,%d0-%d7/%a0-%a6
+loadfile_none:
     rts
 /* FILETAB のファイルを順に読み込む。 */
 load_all:
@@ -1956,11 +2066,15 @@ load_bus:
 /* ゲームが呼ぶ。D0 の上位バイト＝命令、下位バイト＝トラック（BCD）。
    命令：0＝くり返し再生、1＝1 回再生、2＝一時停止、3＝再開。4〜7 は同じ動きで、始まるまでゲームを待たせる版。レジスターは戻す。 */
 cdda_command:
+    move.b #1,AU_LOCK               /* 途中で垂直帰線が入ると、cdda_tick が前の曲の続きや Z80 からの命令を処理して、
+                                       AU_STATE と AU_VEC の組み合わせが崩れる。預かったベクターを戻せなくなる事もある。
+                                       ユーザーモードで呼ぶゲーム（Viewpoint）があるので、SR を書き換えて割り込みを止める事は出来ない（特権違反になる） */
     movem.l %d0-%d2/%a0,-(%sp)
     move.w %d0,%d1
     lsr.w #8,%d1
     bsr cdda_do
     movem.l (%sp)+,%d0-%d2/%a0
+    clr.b AU_LOCK
     rts
 /* D1＝命令、D0＝トラック。D0〜D2・A0 を壊す。 */
 cdda_do:
@@ -2061,6 +2175,8 @@ track_entry:
     rts
 /* 垂直帰線ごとに呼ばれる。Z80 からの命令を受け取り、再生の始まりと曲の終わりを調べる。 */
 cdda_tick:
+    tst.b AU_LOCK
+    bne 9f
     tst.b CD_LOAD
     bne 9f
     tst.b UP_BUSY

@@ -760,7 +760,7 @@ player_exit:
     lea SP_BUF,%a0
     move.l #(0x200-0x20)*32,%d1
     jsr fix_upload
-    jmp reset_quick
+    jmp reset_same_disc
 
 /* ---- 表示 ---- */
 /* 画面全体を描く。割り込みを止めているか、垂直帰線の処理が VRAM を使わない時に呼ぶ。レジスターは全部壊す。 */
@@ -1055,6 +1055,7 @@ pl_window:
     addq.w #1,%d0
     bsr pl_start_of
     move.l %d1,%d5
+    addi.l #150,%d5                 /* ディスクの終わりの位置は、先頭の 2 秒を引いた値。本物は、引く前の値を出す */
     bra 7f
 4:  tst.b PL_EDIT
     beq 8f
@@ -1175,6 +1176,7 @@ pl_digits:                          /* 8 桁の、FIX の表の番地（左上�
     .word 0x7002+\c*32+22
     .endr
     .include "memory.s"
+    .include "card_ask_cd.s"        /* ゲーム中の、保存と読み込みの失敗の案内。memory.s の字と文も使う */
     .balign 4
 pl_tiles_z:                         /* 圧縮したスプライトのタイル */
     .incbin "player_tiles.dat"

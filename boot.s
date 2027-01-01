@@ -21,7 +21,7 @@
     .equ STAT,0x10fdac
     .equ FRAME,0x10fe88
     .equ V_CREDIT,0x10fb01          /* 1P のクレジット（0〜99。本物と同じく、10進数の1桁を4ビットで表すBCD） */
-    .equ V_CREDIT2,0x10fb07         /* 2P のクレジット（同じ形）。米国の設定なので、1P と 2P で別に数える */
+    .equ V_CREDIT2,0x10fb07         /* 2P のクレジット（同じ形）。日本版は 2 人とも V_CREDIT を使うので、ここは 0 のまま（shared_credit） */
     .equ COIN_LAST,0x10fb02         /* 前のフレームの $320001 の下位 3 ビット（0＝入っている） */
     .equ FLAGS,0x10fdb4
     .equ BK_BLOCK,0x10fb0a          /* 今のゲームが使うバックアップRAMのブロック番号（0〜7）。2バイト使うので、$10FB0Bには何も置かない */
@@ -57,7 +57,9 @@
     /* ゲームが決められた番地から呼ぶための入口表。本体の処理は0xC11000から。 */
     .org 0x400,0xff
     .byte 0x80                      /* 基板の種類：業務用（MVS） */
-    .byte 1                         /* 国：米国。作業RAMの$10FD83に入れる値と同じ */
+region:
+    .byte 1                         /* 国：1＝米国、0＝日本。作業RAMの$10FD83に入れる。build.sh は、組み立てた後にこの 1 バイトだけを 0 に替えて、
+                                       日本版（vs-bios.rom）を作る。中のプログラムは、ここを読んで動きを変える */
     .rept 9
     ABS_JMP reset
     .endr
@@ -72,7 +74,7 @@
     ABS_JMP nothing
     ABS_JMP mvs_card        /* メモリーカード */
     ABS_JMP mvs_card_error
-    ABS_JMP nothing
+    ABS_JMP howto           /* 遊び方の説明の画面 */
     ABS_JMP reset
     .rept 11
     ABS_JMP nothing
@@ -94,8 +96,11 @@
    そこにプログラムを置くと、動きの速さなどが本物と変わる。 */
 /* ゲームのPLAYER_STARTを呼ぶだけの処理。request_startから呼ぶ。壊すレジスターはゲームしだい。
    2020bb・2020bbaは、スタックに積まれた戻り先が$C11000〜$C11FFF（本物のBIOSの中で、ここを呼ぶ処理がある範囲）に
-   無いと、開始の承認を取り消す（ゲームは始まるが、クレジットが減らない）。そのため、この番地に置く。 */
+   無いと、開始の承認を取り消す（ゲームは始まるが、クレジットが減らない）。そのため、この番地に置く。
+   本物と同じく、D0 に始めたい人（$10FDB4 と同じ値。上位は 0）、A5 に $10F300 を入れて呼ぶ。A5 は、呼び出し元が後で戻す。 */
 ask_game:
+    move.b FLAGS,%d0        /* 上位は、呼ぶ前に clear_data_regs が 0 にしている */
+    lea STACK,%a5
     jsr 0x128
     rts
 
@@ -170,7 +175,7 @@ user_validate:
 user_valid:
 
     move.b #0x80,0x10fd82
-    move.b #1,0x10fd83
+    move.b region,0x10fd83
     move.b #1,STATE
     move.l #0x10ff00,0x10fdbe /* 表示命令の未登録位置 */
     bsr.w controller_setup
@@ -596,10 +601,27 @@ sys_io:
 /* 入力を読んだ後に毎フレーム呼ばれる。コインの変化と、1P・2Pのスタートを見て、必要ならクレジットを更新し、
    ゲームに開始を問い合わせる。レジスターは呼び出し元が保存する。 */
 coin_and_start:
+    /* 2人別々に数えていた途中で、ディップスイッチ2を切にした時：2Pの残りを、共通のクレジットに足す（上限は99）。
+       そのままでは、2Pの残りが使えなくなる。共通で使っている間、V_CREDIT2はいつも0なので、ふだんは最初の1行だけで終わる。 */
+    tst.b V_CREDIT2
+    beq.s 1f
+    bsr.w shared_credit
+    beq.s 1f
+    move.b V_CREDIT,%d0
+    move.b V_CREDIT2,%d1
+    andi.b #0xef,%ccr
+    abcd %d1,%d0
+    bcc.s 2f
+    move.b #0x99,%d0
+2:  move.b %d0,V_CREDIT
+    clr.b V_CREDIT2
+    bsr.w mirror_credit
+1:
     /* $320001のビット0＝コイン1、1＝コイン2、2＝サービスコイン（どれも0の時に入っている）。
        前のフレームは1、今は0になったビットだけを、新しく入ったコインとして数える。
        本物の米国の設定と同じく、コイン1は1P、コイン2は2Pのクレジットを、筐体の設定の枚数と割合で増やす。
-       サービスコインは、設定に関係なく両方を1増やす。 */
+       サービスコインは、設定に関係なく両方を1増やす。
+       日本版は、どのコインも、2人で使う1つのクレジットを増やす。たまったコインの枚数は、日本版でも投入口ごとに数える（本物と同じ）。 */
     move.b 0x320001,%d0
     andi.b #7,%d0
     move.b COIN_LAST,%d2
@@ -619,9 +641,13 @@ coin_and_start:
     beq.s 4f
     lea V_CREDIT,%a0
     bsr.w credit_up
-    lea V_CREDIT2,%a0
+    tst.b region            /* 日本版でディップスイッチ2が切なら、1つのクレジットを1だけ増やす */
+    bne.s 1f
+    btst #1,DIPSW
+    bne.s 2f
+1:  bsr.w credit_of_2p      /* 2人分の合計を1つのクレジットとして使う時は、ここで2つ目が増える */
     bsr.w credit_up
-    moveq #2,%d1
+2:  moveq #2,%d1
     bsr.w book_coin
 4:  tst.w COIN_PART         /* たまったコインを、2人分ともクレジットに変える。新しいコインが無いフレームでも、半端が残っていれば、
                                コンティニュー待ちになって料金が変わった時のために調べ直す（本物と同じ） */
@@ -629,7 +655,7 @@ coin_and_start:
     lea V_CREDIT,%a0
     moveq #0,%d1
     bsr.w coin_credit
-    lea V_CREDIT2,%a0
+    bsr.w credit_of_2p
     moveq #1,%d1
     bsr.w coin_credit
     bra.s 3f
@@ -712,8 +738,12 @@ force_start:                /* 時間切れ：クレジットのある人で始�
     bne.w end_keys
     moveq #1,%d1
     tst.b V_CREDIT
-    bne.s request_start
-    moveq #2,%d1
+    bne.w request_start
+    tst.b region            /* 日本版は、2人ともクレジットが無ければ、時間が切れても何もしない（フリープレイでも。本物と同じ） */
+    bne.s 1f
+    tst.b V_CREDIT2
+    beq.w end_keys
+1:  moveq #2,%d1
     bra.s request_start     /* 2Pのクレジットも0なら、request_startが$10FDB4を0にするだけで終わる（フリープレイの時は2Pで問い合わせる） */
 start_button:
     /* STAT+1は新しく押されたボタン。ビット0＝1Pのスタート、2＝2Pのスタート。
@@ -750,9 +780,28 @@ start_from_title:
     bne.w end_keys
 /* D1の人（ビット0＝1P、1＝2P）が始めてよいかをゲームに問い合わせ、認められた人のクレジットを1ずつ引く。
    クレジットの無い人は、問い合わせる前に外す。フリープレイの時は、クレジットを見ないし、引かない。
-   本物と同じく、ゲームがCREDIT_DOWNを呼んだかは見ないで、認められた後に引く。 */
+   本物と同じく、ゲームがCREDIT_DOWNを呼んだかは見ないで、認められた後に引く。
+   日本版は、クレジットが1つなので、人数の分だけあるかを見る。開始画面での2Pのスタートは「2人で始める」の意味で、2クレジット要る。
+   足りなければ、1人分に減らさずに、問い合わせない（1クレジットで1P・2Pを同時に押しても始まらない。本物と同じ）。 */
 request_start:
-    btst #6,DIPSW
+    bsr.w shared_credit
+    beq.s 4f
+    btst #1,%d1             /* 2P。プレイの途中（MODE＝2）なら、2Pだけが加わる */
+    beq.s 3f
+    cmpi.b #1,MODE
+    bne.s 3f
+    moveq #3,%d1
+3:  btst #6,DIPSW
+    beq.s 2f
+    moveq #1,%d0            /* 要るクレジット：1人なら1、2人なら2 */
+    cmpi.b #3,%d1
+    bne.s 3f
+    moveq #2,%d0
+3:  cmp.b V_CREDIT,%d0
+    bls.s 2f
+    moveq #0,%d1
+    bra.s 2f
+4:  btst #6,DIPSW
     beq.s 2f
     tst.b V_CREDIT
     bne.s 1f
@@ -789,11 +838,32 @@ request_start:
     bsr.w credit_use        /* 問い合わせの中でゲームが使い切っていたら、0のまま */
 3:  btst #1,%d1
     beq.s 4f
-    lea V_CREDIT2,%a0
+    bsr.w credit_of_2p
     bsr.w credit_use
 4:  bsr.w mirror_credit
 end_keys:
     rts
+/* 1Pと2Pが、同じ1つのクレジットを使うかを調べる。Z＝0なら共通、Z＝1なら別々。コインやスタートの処理と、設定画面から呼ぶ。レジスターは変えない。
+   本物の日本版と同じ決め方：日本版（region＝0）で、ディップスイッチ2（EXTRA CHUTES）が切なら共通。入なら、見出しの$107（ゲームが
+   使うBIOSの機能のバージョン）が$10以上のゲームだけ別々にする。それより古いゲームは、2人分の合計を共通で使う。米国版は、いつも別々。 */
+shared_credit:
+    tst.b region
+    beq.s 1f
+    cmp.w %d0,%d0           /* 米国版：Z＝1にする */
+    rts
+1:  btst #1,DIPSW           /* 切なら1が読めて、Z＝0になる */
+    bne.s 2f
+    cmpi.b #0x10,0x107
+    blo.s 2f                /* より小さい時は、Z＝0のまま */
+    cmp.w %d0,%d0
+2:  rts
+/* 2Pが使うクレジットの場所をA0に入れる。日本版は1Pと同じ場所。ほかのレジスターは変えない。 */
+credit_of_2p:
+    lea V_CREDIT,%a0
+    bsr.s shared_credit
+    bne.s 1f
+    lea V_CREDIT2,%a0
+1:  rts
 
 /* コインが1枚入った。D1＝0なら1P、1なら2P。たまった枚数と集計に1を足す。coin_and_startから呼ぶ。D3・A1を壊す。 */
 coin_in:
@@ -805,8 +875,12 @@ coin_in:
     bra.w book_coin
 /* たまったコインをクレジットに変える。D1＝0なら1P、1なら2P、A0＝その人のクレジットの場所。coin_and_startから呼ぶ。D0・D3〜D7・A1を壊す。
    筐体の設定の枚数がたまっている間、その枚数を引いて、決めた数のクレジットを増やす。コンティニュー待ち（PLAYER_MODE＝2）の人には、
-   別の設定を使う。設定が1〜9でない時（壊れたバックアップRAM）は1とみなす。 */
+   別の設定を使う（日本版には、コンティニューの設定が無い。いつも同じ枚数とクレジットを使う。本物と同じ）。
+   設定が1〜9でない時（壊れたバックアップRAM）は1とみなす。 */
 coin_credit:
+    lea 0xd0003a,%a1
+    tst.b region
+    beq.s 1f
     lea 0x10fdb6,%a1
     cmpi.b #2,(%a1,%d1.w)
     lea 0xd0003a,%a1        /* leaはフラグを変えない */
@@ -850,12 +924,16 @@ credit_up:
     abcd %d3,%d0
     move.b %d0,(%a0)
 1:  rts
-/* A0の場所のクレジットから、D0（BCD）を引く。足りない時は何もしない。D3を壊す。 */
+/* A0の場所のクレジットから、D0（BCD）を引く。足りない時は、米国版は何もしない。日本版は0にする（本物と同じ）。D3を壊す。 */
 credit_use:
     move.b (%a0),%d3
     cmp.b %d0,%d3
-    blo.s 1f
-    andi.b #0xef,%ccr
+    bhs.s 2f
+    tst.b region
+    bne.s 1f
+    clr.b (%a0)
+    rts
+2:  andi.b #0xef,%ccr
     sbcd %d0,%d3
     move.b %d3,(%a0)
 1:  rts
@@ -916,13 +994,32 @@ controller_setup:
     move.b #PAD_MAHJONG,0x10fd94
 1:  rts
 /* ゲームが、クレジットが足りるかを確認する時に呼ぶ（CREDIT_CHECK）。$10FDB0＝1P、$10FDB1＝2P の使いたい数（BCD）。
-   足りない人の数を0にして返す。フリープレイの時は、そのまま返す。3P・4P（$10FDB2・B3）は無いので0にする。 */
+   足りない人の数を0にして返す。フリープレイの時は、そのまま返す。3P・4P（$10FDB2・B3）は無いので0にする。
+   日本版は、1つのクレジットから、1Pの分、残りから2Pの分の順に見る。開始画面で2Pの数だけが入っている時は、2人分として2倍で見る。
+   足りない人がいたら、残りを0として続ける（本物と同じ）。 */
 credit_check:
-    movem.l %d0/%a0,-(%sp)
+    movem.l %d0-%d1/%a0,-(%sp)
     btst #6,DIPSW
     beq.s 2f
     lea DEC1,%a0
     move.b V_CREDIT,%d0
+    bsr.w shared_credit
+    beq.s 4f
+    move.b (%a0)+,%d1
+    bne.s 3f
+    cmpi.b #1,MODE
+    bne.s 5f
+    move.b (%a0),%d1
+    andi.b #0xef,%ccr       /* ABCDは前の桁上がりも足すので、先に消す */
+    abcd %d1,%d1            /* 50以上を2倍にすると100の位が消えるが、本物も同じ（1度に50も使うゲームは無い） */
+    bra.s 6f
+3:  subq.l #1,%a0
+    bsr.s check_one
+    addq.l #1,%a0
+5:  move.b (%a0),%d1
+6:  bsr.s check_one
+    bra.s 2f
+4:
     cmp.b (%a0),%d0
     bhs.s 1f
     clr.b (%a0)
@@ -931,8 +1028,16 @@ credit_check:
     bhs.s 2f
     clr.b 1(%a0)
 2:  clr.w DEC1+2
-    movem.l (%sp)+,%d0/%a0
+    movem.l (%sp)+,%d0-%d1/%a0
     rts
+/* 残りのクレジットD0（BCD）から、使いたい数D1（BCD）を引く。足りなければ、D0とA0の場所を0にする。credit_checkから呼ぶ。 */
+check_one:
+    andi.b #0xef,%ccr
+    sbcd %d1,%d0
+    bcc.s 1f
+    moveq #0,%d0
+    clr.b (%a0)
+1:  rts
 /* ゲームが、クレジットを使う時に呼ぶ（CREDIT_DOWN）。$10FDB0・B1 の数（BCD）を、足りる人からだけ引き、数を0に戻す。
    フリープレイの時は引かない。 */
 credit_down:
@@ -951,10 +1056,10 @@ credit_down:
     btst #6,DIPSW
     beq.s 1f
     move.b DEC1,%d0
-    lea V_CREDIT,%a0
+    lea V_CREDIT,%a0        /* 日本版は、2人とも同じクレジットから引く */
     bsr.w credit_use
     move.b DEC1+1,%d0
-    lea V_CREDIT2,%a0
+    bsr.w credit_of_2p
     bsr.w credit_use
     bsr.w mirror_credit
 1:  clr.w DEC1
@@ -983,11 +1088,15 @@ sound_init:
     rts
 /* 起動時に呼ばれる。公開されたカートリッジ情報から使用可能な16項目の設定を選び、作業RAMへ入れる。 */
 load_soft_dips:
-    /* カートリッジの公開ヘッダーで米国向けを優先し、使えなければほかの地域の設定を試す。選んだ欄の番地はDIP_PTRに残す（設定画面が使う）。 */
-    move.l 0x11a,%d0
-    bsr.s validate_dip_ptr
+    /* カートリッジの公開ヘッダーで、BIOSの国に合う欄（$116＝日本、$11A＝米国、$11E＝欧州）を優先し、使えなければほかの地域の設定を試す。
+       選んだ欄の番地はDIP_PTRに残す（設定画面が使う）。 */
+    movem.l 0x116,%d0-%d1   /* D0＝日本、D1＝米国 */
+    tst.b region
+    beq.s 1f
+    exg %d0,%d1
+1:  bsr.s validate_dip_ptr
     bcc.s dip_copy
-    move.l 0x116,%d0
+    move.l %d1,%d0
     bsr.s validate_dip_ptr
     bcc.s dip_copy
     move.l 0x11e,%d0
@@ -1067,6 +1176,7 @@ mvs_card:
     clr.b CARD_BUSY
     rts
     .include "card_ask_mvs.s"       /* カードの失敗の後始末（mvs_card_error） */
+    .include "howto.s"              /* 遊び方の説明の画面 */
 
     /* $2000〜$42FF は、組み立てた後に tables.py が表を入れる（角度・距離・正弦と、$4200 から乱数の表）。 */
     .org 0x20000,0xff

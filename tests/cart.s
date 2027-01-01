@@ -31,7 +31,7 @@
     .equ N_DEMO_END,0x101022
     .equ N_COIN,0x101024
     .equ START_BITS,0x101026        /* 最後の PLAYER_START の時の、始めたい人のビット */
-    .equ ACCEPT,0x101028            /* 1＝開始を認める、0＝断る */
+    .equ ACCEPT,0x101028            /* 1＝開始を認める、0＝断る、2＝1P だけを認める */
     .equ N_PRESS,0x10102c           /* 1P の A が「押した瞬間」になったフレームの数 */
     .equ CARD_BAD,0x10102e          /* 成功するはずのカードの処理が、1 つでも失敗したら 0 以外 */
     .equ FAT_SAVE,0x107000          /* カードのつながりの表の控え */
@@ -39,6 +39,14 @@
     .equ REGS,0x101600              /* USER に渡されたレジスターの控え（D0〜D7） */
     .equ CRASH_AT,0x101620
     .equ ENTRY_A4,0x101630          /* USER に渡された A4 の控え */
+    .equ START_D0,0x101634          /* 最後の PLAYER_START の時の D0・A5 */
+    .equ START_A5,0x101638
+    .equ HT_DONE,0x101640           /* 遊び方の説明（cmd_howto）から戻った回数と、戻った時の状態 */
+    .equ HT_STATE,0x101642
+    .equ HT_TEXT,0x101644
+    .equ HT_FIX,0x101646
+    .equ HT_REGS,0x101648
+    .equ HT_SAVE,0x101650           /* 戻った時の D0〜A6（60 バイト） */
     .equ LOGS,0x101100              /* 記録欄。1 つ 4 バイト */
     .equ SAVE_AREA,0x104000         /* ハイスコアなどの保存領域。見出しの $10E で BIOS に知らせる */
     .equ SAVE_SIZE,0x40
@@ -147,7 +155,17 @@
     .equ S_BLANK,99
     .equ S_ENTRY_A4,100
     .equ S_INIT_A4,101
-    .equ N_LOGS,102                 /* 記録欄の数。selftest.lua の N_LOGS も同じにする */
+    .equ S_ASK_FULL_YES,102         /* ここから 10 個は、cart_cd.s の cmd_ask。値の形と場面の順番は、その説明を見る */
+    .equ S_ASK_FULL_NO,103
+    .equ S_ASK_BROKEN_YES,104
+    .equ S_ASK_BROKEN_NO,105
+    .equ S_ASK_MARK_YES,106
+    .equ S_ASK_MARK_NO,107
+    .equ S_ASK_LOAD_BROKEN,108
+    .equ S_ASK_LOAD_MARK,109
+    .equ S_ASK_NOTHING,110
+    .equ S_ASK_LOAD_NONE,111
+    .equ N_LOGS,112                 /* 記録欄の数。selftest.lua の N_LOGS も同じにする */
 
     .macro LOG slot,from            /* レジスターか値を、記録欄へ書く */
       move.l \from,LOGS+4*\slot
@@ -180,14 +198,14 @@
     /* カートリッジの見出し（公開資料の形） */
     .org 0x100,0xff
     .ascii "NEO-GEO"
-    .byte 0
+    .byte 0x10                      /* 使う BIOS の機能のバージョン。$10 以上なら、1P と 2P で別々のクレジットに対応している */
     .word 0x7e57                    /* ゲームの番号。市販のゲームに無い値なら何でもよい */
     .long 0x20000                   /* プログラムの大きさ */
     .long SAVE_AREA
     .word SAVE_SIZE
     .byte 2                         /* 起動画面：BIOS も自分も出さない */
     .byte 0
-    .long dips,dips,dips            /* 日本・米国・欧州の、設定の番地 */
+    .long dips_jp,dips,dips         /* 日本・米国・欧州の、設定の番地。どれを選んだかが分かるように、日本だけ別の値にする */
     .org 0x122,0xff
     JMPL user
     JMPL player_start
@@ -203,6 +221,12 @@
 security_code:
     .space 0x100,0
 /* 設定の表：名前 16 文字、時間 2 つと回数 2 つ、選ぶ項目 10 個（上位 4 ビット＝初期値、下位 4 ビット＝選べる数） */
+dips_jp:
+    .ascii "SELF TEST JAPAN "
+    .word 0x0131,0x0246
+    .byte 4,0x65
+    .byte 0x12,0,0,0,0,0,0,0,0,0
+    .ascii "ITEM 1      A           B           "
 dips:
     .ascii "SELF TEST       "
     .word 0x0130,0x0245
@@ -242,6 +266,7 @@ vblank:
     move.w #4,IRQACK
     move.b #0,WD
     addq.l #1,FRAMES
+    lea 0x5a5a5a,%a5                /* 目印の値。BIOS が PLAYER_START の前に A5 を決めているかを、start_a5 で見る */
     jsr 0xc0044a                    /* 入力。ここから PLAYER_START などが呼ばれる */
     btst #4,0x10fd97
     beq 5f
@@ -268,13 +293,18 @@ vblank:
 
 /* BIOS が呼ぶ：開始ボタン。認めない時は、FLAGS を 0 にして返す */
 player_start:
+    move.l %d0,START_D0
+    move.l %a5,START_A5
     addq.w #1,N_START
     move.b FLAGS,START_BITS
     tst.b ACCEPT
     bne 1f
     clr.b FLAGS
     rts
-1:  move.b #2,MODE                  /* プレイ中 */
+1:  btst #1,ACCEPT                  /* 2＝1P だけを認める */
+    beq 4f
+    andi.b #1,FLAGS
+4:  move.b #2,MODE                  /* プレイ中 */
     move.b FLAGS,%d0
     btst #0,%d0
     beq 2f
@@ -432,7 +462,8 @@ main_loop:
 /* 頼まれる処理の表。番号は run_tests.py の CHECK_LOW, CHECK_OK … と同じ順 */
 commands:
     .word nothing-commands,cmd_check_low-commands,cmd_check_ok-commands,cmd_down-commands
-    .word cmd_return-commands,cmd_card-commands,cmd_load-commands,cmd_upload-commands,cmd_cdda-commands
+    .word cmd_return-commands,cmd_card-commands,cmd_load-commands,cmd_upload-commands,cmd_cdda-commands,cmd_restart-commands,cmd_user-commands,cmd_empty-commands,cmd_ask-commands
+    .word cmd_howto-commands,cmd_check-commands,cmd_spend-commands
 commands_end:
 nothing:
     rts
@@ -741,6 +772,11 @@ cmd_check_ok:
     jsr 0xc00450
     LOG S_CHK_OK,DEC1
     rts
+/* 使いたい数（DEC1）を、台本から先に書いておいて呼ぶ。結果も台本が DEC1 とクレジットを見る（日本版の場面） */
+cmd_check:
+    jmp 0xc00450
+cmd_spend:
+    jmp 0xc00456
 cmd_down:                           /* 1P だけ 1 つ使う。戻った後の、使いたい数の欄も見る */
     move.w #0x0100,DEC1
     jsr 0xc00456
@@ -748,6 +784,61 @@ cmd_down:                           /* 1P だけ 1 つ使う。戻った後の�
     move.w DEC1,%d0
     LOG S_DOWN,%d0
     rts
+/* 遊び方の説明（HOW_TO_PLAY）を呼ぶ。手順を $10F300 に置き、全部のレジスターに目印を入れてから呼ぶ。
+   手順：「上下の矢印を 10 フレーム → B ボタンと文を 10 フレーム」を 2 回。その後、600 フレーム待つ（ボタンで飛ばす所） */
+cmd_howto:
+    lea ht_script(%pc),%a0
+    lea 0x10f300,%a1
+    moveq #(ht_script_end-ht_script)/2-1,%d0
+1:  move.w (%a0)+,(%a1)+
+    dbra %d0,1b
+    move.w #0x2100,%sr              /* 割り込みを止めて呼んでも、許可した状態で戻るはず */
+    movem.l ht_marks(%pc),%d0-%d7/%a0-%a6
+    jsr 0xc00474
+    movem.l %d0-%d7/%a0-%a6,HT_SAVE
+    move.w %sr,%d0
+    andi.w #0x0700,%d0              /* 割り込みの許可・ビット 7・待ち行列の 3 つが正しければ、$0080 になる */
+    or.b SYSMODE,%d0
+    andi.w #0x0780,%d0
+    or.b 0x10fdc2,%d0
+    or.b 0x10fdc1,%d0
+    move.w %d0,HT_STATE
+    lea HT_SAVE,%a0
+    lea ht_marks(%pc),%a1
+    moveq #14,%d0
+    moveq #0,%d1
+2:  move.l (%a0)+,%d2
+    cmp.l (%a1)+,%d2
+    beq 3f
+    addq.w #1,%d1
+3:  dbra %d0,2b
+    move.w %d1,HT_REGS              /* 変わっていたレジスターの数 */
+    move.l FRAMES,%d1               /* ゲームの垂直帰線の割り込みが、また動き出すまで待つ */
+4:  move.b #0,WD
+    cmp.l FRAMES,%d1
+    beq 4b
+    move.w #0x0540,%d0
+    bsr peek
+    move.w %d0,HT_TEXT
+    move.w #0x7210,%d0
+    bsr peek
+    move.w %d0,HT_FIX
+    addq.w #1,HT_DONE
+    rts
+ht_marks:
+    .long 0xd0d0d0d0,0xd1d1d1d1,0xd2d2d2d2,0xd3d3d3d3,0xd4d4d4d4,0xd5d5d5d5,0xd6d6d6d6,0xd7d7d7d7
+    .long 0xa0a0a0a0,0xa1a1a1a1,0xa2a2a2a2,0xa3a3a3a3,0xa4a4a4a4,0xa5a5a5a5,0xa6a6a6a6
+ht_script:
+    .long 2,0x111,0
+    .word 10
+    .long 0x100,0x202,ht_message
+    .word 10
+    .long 0xff,0x200,0
+    .word 600
+    .long 0
+ht_script_end:
+ht_message:                         /* 画面を消しても残る所（スプライトの絵の番号の表）へ、1 語書く */
+    .word 0x0003,0x0540,0x010c,0x5678,0
 cmd_return:                         /* ゲームを終えて、BIOS へ返す */
     clr.w CMD
     move.w #0x0303,PLAYERS          /* 3＝ゲームオーバー。BIOS が 0 に戻す */
@@ -995,6 +1086,10 @@ card_name:
 cmd_load:
 cmd_upload:
 cmd_cdda:
+cmd_restart:
+cmd_user:
+cmd_empty:
+cmd_ask:
     rts
     .endif
     .ifdef CD_DISC

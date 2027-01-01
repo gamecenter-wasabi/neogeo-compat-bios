@@ -8,16 +8,18 @@
     emu_tmp           MAME 以外のエミュレーターのテストの、コア・BIOS・結果を置くフォルダ。regress_libretro.py が使う（NEOGEO_EMU_TMP）
     mame              MAME の実行ファイル（NEOGEO_MAME）
     chdman            MAME に付いている chdman の実行ファイル。cd/discinfo.py だけが使う（NEOGEO_CHDMAN）
-    cd_discs          ネオジオ CD のディスク（*.chd）のフォルダ。読むだけ（NEOGEO_CD_DISCS）
+    cd_discs          ネオジオ CD のディスク（*.chd）のフォルダ。読むだけ。FBNeo で使う時は、名前を neocd にする（NEOGEO_CD_DISCS）
     mame_hash         MAME に付いているソフトの一覧（neogeo.xml）のフォルダ。regress_aes.py だけが使う（NEOGEO_HASH）
     mvs_roms          MVS のゲームの ROM のフォルダ。AES 版のテストも同じ物を使う。読むだけ（NEOGEO_ROMS）
+    neo_roms          Geolith 用に変えたゲーム（*.neo）のフォルダ。make_neo.py が書き、regress_libretro.py が読む（NEOGEO_NEO_ROMS）
     forbidden_drives  結果を書かないと決めたドライブの配列（例：["D:"]）。無くてもよい
 """
 import json, os, re, sys
 from pathlib import Path
 
 ENV = {"cd_tmp": "NEOGEO_CD_TMP", "mvs_tmp": "NEOGEO_TMP", "aes_tmp": "NEOGEO_AES_TMP", "emu_tmp": "NEOGEO_EMU_TMP", "mame": "NEOGEO_MAME",
-       "chdman": "NEOGEO_CHDMAN", "cd_discs": "NEOGEO_CD_DISCS", "mvs_roms": "NEOGEO_ROMS", "mame_hash": "NEOGEO_HASH"}
+       "chdman": "NEOGEO_CHDMAN", "cd_discs": "NEOGEO_CD_DISCS", "mvs_roms": "NEOGEO_ROMS", "mame_hash": "NEOGEO_HASH",
+       "neo_roms": "NEOGEO_NEO_ROMS"}
 FILE = Path(__file__).resolve().parent / "local_settings.json"
 SETTINGS = json.loads(FILE.read_text(encoding="utf-8")) if FILE.exists() else {}
 
@@ -27,7 +29,7 @@ def place(name):
     value = os.environ.get(ENV[name]) or SETTINGS.get(name)
     if not value:
         sys.exit(f"{name} の場所が決まっていません。tools/local_settings.py の説明を見て、local_settings.json か環境変数 {ENV[name]} に書いてください")
-    if name.endswith("_tmp") and value[:2].upper() in [d.upper() for d in SETTINGS.get("forbidden_drives", [])]:
+    if name.endswith(("_tmp", "neo_roms")) and value[:2].upper() in [d.upper() for d in SETTINGS.get("forbidden_drives", [])]:
         sys.exit(f"{value} は、書かないと決めたドライブです（local_settings.json の forbidden_drives）")
     return value
 

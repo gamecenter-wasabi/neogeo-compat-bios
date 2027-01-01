@@ -29,7 +29,9 @@ mv -f -- "$tmp/sound.bin" "$out/mvs_sound_boot.bin"
 mv -f -- "$tmp/complete.bin" "$out/mvs_cart_boot.bin"
 # MAME が読む名前でも作る。本体は、エミュレーターが読む形（2 バイトごとに入れ替えた並び）にする。
 python3 -I -B -c 'import sys; b=bytearray(open(sys.argv[1],"rb").read()); b[0::2],b[1::2]=b[1::2],b[0::2]; open(sys.argv[2],"wb").write(b)' "$out/mvs_cart_boot.bin" "$out/sp-s2.sp1"
+# 日本版。米国版との違いは、見出しの国の 1 バイト（$C00401。0＝日本）だけ。エミュレーターが読む形では、2 バイトごとに入れ替わって $400 にある。
+python3 -I -B -c 'import sys; b=bytearray(open(sys.argv[1],"rb").read()); assert b[0x400:0x402]==b"\x01\x80"; b[0x400]=0; open(sys.argv[2],"wb").write(b)' "$out/sp-s2.sp1" "$out/vs-bios.rom"
 cp -- "$out/mvs_sound_boot.bin" "$out/sm1.sm1"
 # BIOS と一緒に使う、基板の ROM 2 つ（縮小の表と、本体側の文字）
 python3 -I -B "$src/board_roms.py" "$out" sfix
-printf '%s\n' '生成物: out/sp-s2.sp1・sm1.sm1・000-lo.lo・sfix.sfix（MAME 用）、mvs_cart_boot.bin と mvs_sound_boot.bin（入れ替える前の元の形）'
+printf '%s\n' '生成物: out/sp-s2.sp1・vs-bios.rom（日本版）・sm1.sm1・000-lo.lo・sfix.sfix（MAME 用）、mvs_cart_boot.bin と mvs_sound_boot.bin（入れ替える前の元の形）'

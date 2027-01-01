@@ -483,12 +483,13 @@ card_name_get:
 1:  addq.l #2,%a0
     moveq #15,%d1
     bra card_text
-/* ゲームが呼ぶ（CARD_ERROR）。カードの失敗の後始末。初期化されていない時は、ここで初期化する。ほかの失敗では何もしない。
-   AES 版と MVS 版では使わず、案内の画面を出す card_ask.s の処理が代わりをする。 */
+    .ifdef CARD_LOCK
+/* 今は使わない処理：カードの失敗の後始末（CARD_ERROR）。ゲームが呼ぶと、代わりに、案内の画面を出す card_ask.s の処理が動く。
+   ここを消すと MVS 版・AES 版の後ろの番地がずれるので、残してある。CD 版には入れない。 */
 card_error:
     cmpi.b #0x81,C_ANS
     bne 1f
-    .ifdef CARD_LOCK                /* 差し替えられるカード：別の機械のデータを消さないよう、未使用の物だけを初期化する */
+                                    /* 差し替えられるカード：別の機械のデータを消さないよう、未使用の物だけを初期化する */
     movem.l %d0-%d4/%a0-%a1,-(%sp)
     bsr card_unlock
     bsr card_boot
@@ -497,12 +498,7 @@ card_error:
     bne 2f
     clr.b C_ANS
 2:  movem.l (%sp)+,%d0-%d4/%a0-%a1
-    .else
-    movem.l %d0-%d1/%a0-%a1,-(%sp)
-    bsr card_format
-    movem.l (%sp)+,%d0-%d1/%a0-%a1
-    clr.b C_ANS
-    .endif
 1:  rts
+    .endif
     .even
 

@@ -7,6 +7,7 @@
     .equ ST_LINE,ST_VARS            /* 1 行を組み立てる場所（64 バイト） */
     .equ ST_PART,ST_VARS+0x40       /* 1 行に値が 2 つ以上ある時の、選んでいる値の番号（1 語） */
     .equ ST_EDIT,ST_VARS+0x42       /* 直している日時（番号の画面では、4 桁の番号）。年・月・日・時・分・秒（2 進数で 1 バイトずつ） */
+    .equ ST_ONE,ST_VARS+0x48        /* 筐体の設定の画面だけで使う。0＝コンティニューの行がある、3＝無い（日本版）。3 は、その下の行を上へ詰める行数（1 語） */
     .equ ST_DIPS,ST_VARS+0x80       /* ゲームの設定の項目。1 件 8 バイト：種類（1 語）・値の位置（1 語）・名前の番地。最大 14 件 */
     .equ ST_WHITE,0                 /* 色の組 */
     .equ ST_RED,0x2000
@@ -20,6 +21,13 @@
     lea \label(%pc),%a0
     FIXAT \col,\row,%d0
     move.w #\color,%d1
+    bsr pl_text
+    .endm
+    .macro CABAT col,row,label      /* 筐体の設定の画面の、詰める行の名前（白） */
+    lea \label(%pc),%a0
+    FIXAT \col,\row,%d0
+    sub.w ST_ONE,%d0
+    move.w #ST_WHITE,%d1
     bsr pl_text
     .endm
     .macro SMALLAT col,row,color,label  /* 8 点の字 */
@@ -368,23 +376,49 @@ st_char:
 
 /* ---- 筐体の設定 ---- */
 /* D6＝行。0＝始める時のコイン、1＝コンティニューのコイン、2＝ゲームの選択、3＝強制スタートの秒、4＝デモの音。 */
+/* 日本版（region＝0）は、枚数とクレジットの設定が 1 つだけなので、コンティニューの行を出さず、下の行を 3 行ずつ上へ詰める（本物も 1 つだけ）。
+   D6 は、コンティニューの行が無い時も、行の種類の番号（0＝枚数、1＝コンティニュー、2＝ゲームの選択、3＝強制スタート、4＝デモの音）のまま持つ。 */
 st_cabinet:
     moveq #0,%d6
+    clr.w ST_ONE
+    tst.b region
+    bne 1f
+    move.w #3,ST_ONE
+1:
     TEXTAT 13,0,ST_YELLOW,st_t_cabinet
     SMALLAT 5,26,ST_WHITE,st_t_change
-    TEXTAT 5,3,ST_WHITE,st_t_normal
+    lea st_t_coin_rate(%pc),%a0
+    tst.w ST_ONE
+    bne 1f
     TEXTAT 5,6,ST_WHITE,st_t_continue
-    TEXTAT 5,9,ST_WHITE,st_t_select
-    TEXTAT 5,12,ST_WHITE,st_t_timer
-    TEXTAT 5,15,ST_WHITE,st_t_demo
+    lea st_t_normal(%pc),%a0
+1:  FIXAT 5,3,%d0
+    move.w #ST_WHITE,%d1
+    bsr pl_text
+    CABAT 5,9,st_t_select
+    CABAT 5,12,st_t_timer
+    CABAT 5,15,st_t_demo
     FIXAT 3,3,%d7
     moveq #5,%d3
-    bsr st_mark
+    tst.w ST_ONE
+    beq 1f
+    moveq #4,%d3
+1:  bsr st_mark
 1:  bsr st_cabinet_draw
 2:  bsr st_wait
     move.w %d6,-(%sp)
-    bsr st_updown
-    cmp.w (%sp)+,%d6
+    tst.w ST_ONE                    /* 上下に動かす間だけ、上から数えた番号に直す */
+    beq 4f
+    tst.w %d6
+    beq 4f
+    subq.w #1,%d6
+4:  bsr st_updown
+    tst.w ST_ONE
+    beq 4f
+    tst.w %d6
+    beq 4f
+    addq.w #1,%d6
+4:  cmp.w (%sp)+,%d6
     beq 3f
     clr.w ST_PART                   /* 行を移ったら、左の値から */
     bra 1b
@@ -461,11 +495,14 @@ st_cabinet_draw:
     FIXAT 19,3,%d0
     move.w %d6,%d3
     bsr st_rate
+    tst.w ST_ONE
+    bne 1f
     lea ST_CABINET+4,%a1
     FIXAT 19,6,%d0
     move.w %d6,%d3
     subq.w #1,%d3
     bsr st_rate
+1:
     lea st_t_credited(%pc),%a0
     tst.b ST_CABINET+8
     beq 1f
@@ -475,6 +512,7 @@ st_cabinet_draw:
     moveq #0,%d2
     bsr st_color
     FIXAT 19,9,%d0
+    sub.w ST_ONE,%d0
     bsr pl_text
     lea st_t_none(%pc),%a0
     tst.b ST_CABINET+9
@@ -491,6 +529,7 @@ st_cabinet_draw:
     moveq #0,%d2
     bsr st_color
     FIXAT 19,12,%d0
+    sub.w ST_ONE,%d0
     bsr pl_text
     lea st_t_each(%pc),%a0
     tst.b ST_CABINET+12
@@ -501,6 +540,7 @@ st_cabinet_draw:
     moveq #0,%d2
     bsr st_color
     FIXAT 19,15,%d0
+    sub.w ST_ONE,%d0
     bsr pl_text
     move.w (%sp)+,%d3
     rts
@@ -1157,6 +1197,8 @@ st_t_cabinet:
     .asciz "CABINET"
 st_t_normal:
     .asciz "NEW GAME"
+st_t_coin_rate:                     /* 日本版の、枚数とクレジットの行の名前 */
+    .asciz "COINS"
 st_t_continue:
     .asciz "CONTINUE"
 st_t_select:

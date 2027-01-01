@@ -231,16 +231,19 @@ loading_put:
     lea LD_FIX,%a1
     adda.l %d0,%a1
     movea.l UP_SRC,%a0
-    move.l %d2,%d3
     add.l %d2,UP_DEST
     add.l %d2,UP_DEST
     sub.l %d2,UP_SIZE
-    tst.w %d3
+    /* 控えへの写しは DMA で行う。CPU で 1 バイトずつ写すと 1 セクターに約 53000 サイクルかかり、CD を 3 倍速で動かす
+       FBNeo（1 セクターが約 53300 サイクル）では、次のセクターに間に合わない（読み直しで 2 秒止まるか、絵が壊れる）。
+       長さと番地はいつも偶数：セクターは 2048 バイト、先に読んだファイルはその倍数、分ける所はタイルの境目。 */
+    move.l %d2,%d1
+    lsr.l #1,%d1
     beq 3f
-2:  move.b (%a0)+,(%a1)+
-    subq.w #1,%d3                   /* 多くて 24KB なので 1 語で数えられる */
-    bne 2b
-3:  move.l %a0,UP_SRC
+    lea dma_words,%a2
+    jsr dma_start                   /* A0・D1・D2 は変わらない */
+3:  adda.l %d2,%a0
+    move.l %a0,UP_SRC
     tst.l UP_SIZE
     beq 9f
 7:  jsr bus_take
