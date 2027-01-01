@@ -5,6 +5,7 @@
 エミュレーターでネオジオ CD・MVS（業務用）・AES（家庭用のカートリッジ版）のゲームを動かすための、独自に実装した互換 BIOS（68000 と Z80 のアセンブリ）。
 本物の BIOS を解析して動きを調べ、コードを新しく書きました。本物のコード・字・音・ロゴ・絵は写していません。NeopenBIOS・OpenNCD・Universe BIOS のコードも入れていません。
 コード・絵・音・文書の作成には、生成 AI を使っています。
+ゲームと本物の BIOS は入っていません。入手先の案内もしていません。ゲームは、自分で持っている物を使ってください。
 ゲームとの互換のために、呼び出し方・番地・表の値を本物に合わせてあるので、一部の値は本物と同じになります。どこが、なぜ同じかは `似ている処理.md` にあります。
 
 ## ダウンロード
@@ -205,7 +206,7 @@ The ZIP files also contain our own versions of the other system ROMs (`000-lo.lo
 - AES memory card manager: hold A+B+C+D on controller 1 while starting. You can format a card, list, copy and delete data, and enter a user name. Copying a whole card replaces everything on the destination card. To copy, you swap cards when asked (in MAME, use "File Manager" in the Tab menu). FBNeo cannot swap cards, so copying is not available there.
 - When saving to or loading from a memory card (MVS and AES) or the backup RAM (CD system) fails during a game, a message is shown. If it is full, you can choose data to delete. If it is unused or its management data is damaged, the AES and the CD system ask before formatting it, but the MVS formats it without asking when the game saves, just like the original. **Formatting erases any data left on a damaged card or in damaged backup RAM.** On the MVS, these screens close by themselves after about 15 seconds. On the CD system, no message is shown while the disc is being read (no game is known to do this). Deleted data and formatted cards or backup RAM cannot be restored.
 - Not included: the startup logo screen, multi-slot switching, showing credits on the marquee LEDs and exporting statistics to a special card (MVS); the 5-second warning screen of the Japanese BIOS (AES).
-- No games or original BIOS files are included.
+- No games or original BIOS files are included. This project does not tell you where to get them. Please use games you own.
 - This is not an official SNK product.
 
 **License**: The code, graphics, sound and documents created for this project are released under the MIT License (see `LICENSE`). The license does not cover the original BIOS, games or third-party trademarks.
